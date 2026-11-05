@@ -24,6 +24,22 @@ KIMI_RAW = HERE / "kimi_last_fetch.json"
 CURSOR_RAW = HERE / "cursor_last_fetch.json"
 WINDOW_S = 5 * 3600
 SEVEN_S = 7 * 86400
+VENDORS = ("claude", "codex", "kimi", "grok")
+VENDOR_STATE = HERE / "vendor_state.json"
+
+
+def load_vendors():
+    """Enabled vendors from vendor_state.json; missing/invalid file → all on."""
+    state = {v: True for v in VENDORS}
+    try:
+        saved = json.loads(VENDOR_STATE.read_text())
+        if isinstance(saved, dict):
+            for v in VENDORS:
+                if v in saved:
+                    state[v] = bool(saved[v])
+    except Exception:
+        pass
+    return state
 
 
 def pct_of(v):
@@ -181,6 +197,7 @@ def send_usage_alerts(windows, now, dry_run=False):
 
 
 def main():
+    vendors = load_vendors()
     try:
         data = json.loads(RAW.read_text())
     except Exception:
@@ -193,7 +210,7 @@ def main():
     now = time.time()
     claude_available = used is not None and not (
         isinstance(data, dict) and data.get("error")
-    )
+    ) and vendors["claude"]
     five = window_stats(used, reset, WINDOW_S, now) if claude_available else None
     sd_used, sd_reset = find_window(data, ("seven_day", "sevenDay"))
     seven = window_stats(sd_used, sd_reset, SEVEN_S, now) if claude_available else None
@@ -208,7 +225,7 @@ def main():
     # entirely (menubar column and dropdown panel) instead of showing a dead 0%.
     plan = ((codex_data or {}).get("rate_limits") or {}).get("plan_type") \
         if isinstance(codex_data, dict) else None
-    codex_hidden = str(plan).lower() == "free"
+    codex_hidden = str(plan).lower() == "free" or not vendors["codex"]
     if cw is not None and not codex_hidden:
         su, sr, sm = cw.get(10080, (None, None, 10080))
         codex_seven = window_stats(su, sr, sm * 60, now)
@@ -231,11 +248,11 @@ def main():
     kc_start = parse_time(
         ((kimi_data or {}).get("cycle") or {}).get("starts_at")
     ) if isinstance(kimi_data, dict) else None
-    kimi_available = not kimi_err and (k_used is not None or kc_used is not None)
+    kimi_available = vendors["kimi"] and not kimi_err and (k_used is not None or kc_used is not None)
     kimi_five = window_stats(k_used, k_reset, WINDOW_S, now) \
-        if k_used is not None else None
+        if (k_used is not None and vendors["kimi"]) else None
     kimi_cycle = None
-    if kc_used is not None:
+    if kc_used is not None and vendors["kimi"]:
         span_s = (kc_reset - kc_start) if (kc_reset and kc_start and kc_reset > kc_start) \
             else 30 * 86400
         kimi_cycle = window_stats(kc_used, kc_reset, span_s, now)
@@ -251,7 +268,7 @@ def main():
         ((cursor_data or {}).get("seven_day") or {}).get("starts_at")
     ) if isinstance(cursor_data, dict) else None
     cursor_seven = None
-    if g_used is not None and not cursor_err:
+    if g_used is not None and not cursor_err and vendors["grok"]:
         span_s = (g_reset - g_start) if (g_reset and g_start and g_reset > g_start) \
             else SEVEN_S
         cursor_seven = window_stats(g_used, g_reset, span_s, now)
@@ -263,19 +280,24 @@ def main():
          ("Cursor", "7 天", cursor_seven)),
         now, dry_run="--alerts-dry-run" in sys.argv)
 
-    mb = imggen.combined_menubar_icon(
-        ((five or {}).get("used"), (five or {}).get("time")),
-        ((seven or {}).get("used"), (seven or {}).get("time")),
-        (codex_seven["used"], codex_seven["time"]) if codex_seven else None,
-        show_claude=claude_available,
-        codex_five=(codex_five["used"], codex_five["time"]) if codex_five else None,
-        kimi_five=(kimi_five["used"], kimi_five["time"]) if kimi_five else None,
-        kimi_cycle=(kimi_cycle["used"], kimi_cycle["time"]) if kimi_cycle else None,
-        cursor_seven=(cursor_seven["used"], cursor_seven["time"]) if cursor_seven else None,
-    )
+    if any(vendors.values()):
+        mb = imggen.combined_menubar_icon(
+            ((five or {}).get("used"), (five or {}).get("time")),
+            ((seven or {}).get("used"), (seven or {}).get("time")),
+            (codex_seven["used"], codex_seven["time"]) if codex_seven else None,
+            show_claude=claude_available,
+            codex_five=(codex_five["used"], codex_five["time"]) if codex_five else None,
+            kimi_five=(kimi_five["used"], kimi_five["time"]) if kimi_five else None,
+            kimi_cycle=(kimi_cycle["used"], kimi_cycle["time"]) if kimi_cycle else None,
+            cursor_seven=(cursor_seven["used"], cursor_seven["time"]) if cursor_seven else None,
+        )
+        print(" | image=%s" % b64(mb))
+    else:
+        # 供应商全部取消勾选时没有可画的列，退回纯文本标题。
+        print("用量 | color=#8E8E93")
 
-    print(" | image=%s" % b64(mb))
-    print("---")
+    # 每个供应商一段，段间用 "---" 拼接；取消勾选时段整体消失，不会留空行。
+    sections = []
     if claude_available:
         # Keep each Retina image near the crisp single-window Codex panel
         # height. The separator is also required on SwiftBar 2.1.1/macOS 26:
@@ -287,17 +309,16 @@ def main():
         claude_seven_panel = imggen.panel(
             None, seven, None, "claude_seven_panel.png", single_window="seven"
         )
-        print(panel_image_line(claude_five_panel))
-        print("---")
-        print(panel_image_line(claude_seven_panel))
-    else:
+        sections.append([panel_image_line(claude_five_panel), "---",
+                         panel_image_line(claude_seven_panel)])
+    elif vendors["claude"]:
         err = str(data.get("error", "")) if isinstance(data, dict) else ""
         # Only an auth failure means re-login; region/network errors are proxy issues.
         label = "重新登录" if "认证失效" in err else "无数据"
-        print("Claude Code · %s | color=#8E8E93" % label)
+        lines = ["Claude Code · %s | color=#8E8E93" % label]
         if err:
-            print("--%s | color=#8E8E93" % err[:100])
-    print("---")
+            lines.append("--%s | color=#8E8E93" % err[:100])
+        sections.append(lines)
     if codex_five:
         # Same split-with-separator layout as the Claude panels above.
         codex_five_panel = imggen.panel(
@@ -306,20 +327,15 @@ def main():
         codex_panel = imggen.panel(
             None, codex_seven, None, "codex_panel.png", single_window="seven"
         )
-        print(panel_image_line(codex_five_panel))
-        print("---")
-        print(panel_image_line(codex_panel))
+        sections.append([panel_image_line(codex_five_panel), "---",
+                         panel_image_line(codex_panel)])
     elif codex_seven:
         codex_panel = imggen.panel(None, codex_seven, "Codex", "codex_panel.png", only_weekly=True)
-        print(panel_image_line(codex_panel))
-    elif codex_hidden:
-        pass
-    else:
+        sections.append([panel_image_line(codex_panel)])
+    elif not codex_hidden:
         detail = (codex_data or {}).get("error", "还没有本地用量快照") if isinstance(codex_data, dict) else "还没有本地用量快照"
-        print("Codex · 无数据 | color=#8E8E93")
-        print("--%s | color=#8E8E93" % str(detail)[:100])
-    if not codex_hidden:
-        print("---")
+        sections.append(["Codex · 无数据 | color=#8E8E93",
+                         "--%s | color=#8E8E93" % str(detail)[:100]])
     if kimi_five and kimi_cycle:
         # Same split-with-separator layout as the Claude panels above.
         kimi_five_panel = imggen.panel(
@@ -329,34 +345,44 @@ def main():
             None, kimi_cycle, None, "kimi_cycle_panel.png", single_window="seven",
             seven_title="订阅周期窗口"
         )
-        print(panel_image_line(kimi_five_panel))
-        print("---")
-        print(panel_image_line(kimi_cycle_panel))
+        sections.append([panel_image_line(kimi_five_panel), "---",
+                         panel_image_line(kimi_cycle_panel)])
     elif kimi_cycle:
         kimi_panel = imggen.panel(None, kimi_cycle, "Kimi", "kimi_panel.png",
                                   only_weekly=True, seven_title="订阅周期窗口")
-        print(panel_image_line(kimi_panel))
+        sections.append([panel_image_line(kimi_panel)])
     elif kimi_five:
         kimi_panel = imggen.panel(kimi_five, None, "Kimi", "kimi_panel.png",
                                   single_window="five")
-        print(panel_image_line(kimi_panel))
-    else:
+        sections.append([panel_image_line(kimi_panel)])
+    elif vendors["kimi"]:
         label = "重新登录" if "认证失效" in str(kimi_err) else "无数据"
-        print("Kimi · %s | color=#8E8E93" % label)
+        lines = ["Kimi · %s | color=#8E8E93" % label]
         if kimi_err:
-            print("--%s | color=#8E8E93" % str(kimi_err)[:100])
-    print("---")
+            lines.append("--%s | color=#8E8E93" % str(kimi_err)[:100])
+        sections.append(lines)
     if cursor_seven:
         cursor_panel = imggen.panel(
-            None, cursor_seven, "Cursor", "cursor_panel.png",
+            None, cursor_seven, "Grok", "cursor_panel.png",
             only_weekly=True, seven_title="Weekly usage limit",
         )
-        print(panel_image_line(cursor_panel))
-    else:
+        sections.append([panel_image_line(cursor_panel)])
+    elif vendors["grok"]:
         label = "重新登录" if "认证失效" in str(cursor_err) else "无数据"
-        print("Cursor · %s | color=#8E8E93" % label)
+        lines = ["Grok · %s | color=#8E8E93" % label]
         if cursor_err:
-            print("--%s | color=#8E8E93" % str(cursor_err)[:100])
+            lines.append("--%s | color=#8E8E93" % str(cursor_err)[:100])
+        sections.append(lines)
+    for sec in sections:
+        print("---")
+        for line in sec:
+            print(line)
+    print("---")
+    print("供应商")
+    for label, key in (("Claude", "claude"), ("Codex", "codex"),
+                       ("Kimi", "kimi"), ("Grok", "grok")):
+        print("--%s | bash=%s/vendor_set.sh param1=%s terminal=false refresh=true checked=%s"
+              % (label, HERE, key, "true" if vendors[key] else "false"))
     print("---")
     try:
         wd_mode = (HERE / "watchdog_mode.txt").read_text().strip()
