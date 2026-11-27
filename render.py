@@ -9,10 +9,13 @@ import base64
 import json
 import sys
 import time
+from io import BytesIO
 from pathlib import Path
 
 import imggen
+import antigravity_usage
 from PIL import Image
+from vendor_config import VENDORS, load_vendors
 
 HERE = Path(__file__).resolve().parent
 # latest fetch result (usage payload on success, {"error":...} on failure);
@@ -24,22 +27,6 @@ KIMI_RAW = HERE / "kimi_last_fetch.json"
 CURSOR_RAW = HERE / "cursor_last_fetch.json"
 WINDOW_S = 5 * 3600
 SEVEN_S = 7 * 86400
-VENDORS = ("claude", "codex", "kimi", "grok")
-VENDOR_STATE = HERE / "vendor_state.json"
-
-
-def load_vendors():
-    """Enabled vendors from vendor_state.json; missing/invalid file → all on."""
-    state = {v: True for v in VENDORS}
-    try:
-        saved = json.loads(VENDOR_STATE.read_text())
-        if isinstance(saved, dict):
-            for v in VENDORS:
-                if v in saved:
-                    state[v] = bool(saved[v])
-    except Exception:
-        pass
-    return state
 
 
 def pct_of(v):
@@ -136,13 +123,15 @@ def b64(path):
 
 def panel_image_line(path):
     """Render a Retina panel at its intended point size in SwiftBar 2.1+."""
-    with Image.open(path) as image:
+    content = Path(path).read_bytes()
+    with Image.open(BytesIO(content)) as image:
         dpi = image.info.get("dpi", (144, 144))
         dpi_x = dpi[0] or 144
         dpi_y = dpi[1] or 144
         width = image.width * 72 / dpi_x
         height = image.height * 72 / dpi_y
-    return "| image=%s width=%.1f height=%.1f" % (b64(path), width, height)
+    encoded = base64.b64encode(content).decode()
+    return "| image=%s width=%.1f height=%.1f" % (encoded, width, height)
 
 
 def muted(title, detail):
@@ -194,6 +183,40 @@ def send_usage_alerts(windows, now, dry_run=False):
         usage_alerts.check(items, now=now, dry_run=dry_run)
     except Exception:
         pass
+
+
+def antigravity_windows(now):
+    try:
+        data = json.loads(antigravity_usage.RAW.read_text())
+    except (OSError, ValueError):
+        return {}
+
+    groups = {}
+    for group, buckets in antigravity_usage.quota_groups(data):
+        for window, (_, span) in antigravity_usage.WINDOWS.items():
+            used, reset = find_window(buckets, (window,))
+            if used is not None:
+                groups.setdefault(group, {})[window] = window_stats(used, reset, span, now)
+    return groups
+
+
+def antigravity_section(groups):
+    title = VENDORS["antigravity"]
+    rows = []
+    for index, (group, windows) in enumerate(groups.items()):
+        group_title = group
+        for window, stats in windows.items():
+            output = f"antigravity_{index}_{window}_panel.png"
+            if window == "5h":
+                image = imggen.panel(stats, None, group_title, output, single_window="five")
+            else:
+                image = imggen.panel(None, stats, group_title, output, single_window="seven")
+            group_title = None
+            if rows:
+                # SwiftBar can blur the second of two adjacent image-only rows.
+                rows.append("---")
+            rows.append(panel_image_line(image))
+    return [title, *rows] if rows else [f"{title} · 暂无数据 | color=#8E8E93"]
 
 
 def main():
@@ -273,6 +296,15 @@ def main():
             else SEVEN_S
         cursor_seven = window_stats(g_used, g_reset, span_s, now)
 
+    antigravity = antigravity_windows(now) if vendors["antigravity"] else {}
+    antigravity_columns = {}
+    for window in antigravity_usage.WINDOWS:
+        # Show the most-used group for this window and its matching elapsed time.
+        most_used = max((group[window] for group in antigravity.values() if window in group),
+                        key=lambda stats: stats["used"], default=None)
+        if most_used is not None:
+            antigravity_columns[window] = (most_used["used"], most_used["time"])
+
     send_usage_alerts(
         (("Claude", "5 小时", five), ("Claude", "7 天", seven),
          ("Codex", "5 小时", codex_five), ("Codex", "7 天", codex_seven),
@@ -280,7 +312,8 @@ def main():
          ("Cursor", "7 天", cursor_seven)),
         now, dry_run="--alerts-dry-run" in sys.argv)
 
-    if any(vendors.values()):
+    if any((claude_available, codex_five, codex_seven, kimi_five, kimi_cycle,
+            cursor_seven, antigravity_columns)):
         mb = imggen.combined_menubar_icon(
             ((five or {}).get("used"), (five or {}).get("time")),
             ((seven or {}).get("used"), (seven or {}).get("time")),
@@ -290,11 +323,14 @@ def main():
             kimi_five=(kimi_five["used"], kimi_five["time"]) if kimi_five else None,
             kimi_cycle=(kimi_cycle["used"], kimi_cycle["time"]) if kimi_cycle else None,
             cursor_seven=(cursor_seven["used"], cursor_seven["time"]) if cursor_seven else None,
+            antigravity_five=antigravity_columns.get("5h"),
+            antigravity_seven=antigravity_columns.get("weekly"),
         )
         print(" | image=%s" % b64(mb))
     else:
-        # 供应商全部取消勾选时没有可画的列，退回纯文本标题。
-        print("用量 | color=#8E8E93")
+        enabled = [key for key, selected in vendors.items() if selected]
+        title = "Antigravity" if enabled == ["antigravity"] else "用量"
+        print(f"{title} | color=#8E8E93")
 
     # 每个供应商一段，段间用 "---" 拼接；取消勾选时段整体消失，不会留空行。
     sections = []
@@ -373,14 +409,15 @@ def main():
         if cursor_err:
             lines.append("--%s | color=#8E8E93" % str(cursor_err)[:100])
         sections.append(lines)
+    if vendors["antigravity"]:
+        sections.append(antigravity_section(antigravity))
     for sec in sections:
         print("---")
         for line in sec:
             print(line)
     print("---")
     print("供应商")
-    for label, key in (("Claude", "claude"), ("Codex", "codex"),
-                       ("Kimi", "kimi"), ("Grok", "grok")):
+    for key, label in VENDORS.items():
         print("--%s | bash=%s/vendor_set.sh param1=%s terminal=false refresh=true checked=%s"
               % (label, HERE, key, "true" if vendors[key] else "false"))
     print("---")

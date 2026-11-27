@@ -1,3 +1,4 @@
+import base64
 import io
 import json
 import tempfile
@@ -391,9 +392,9 @@ class RenderCompatibilityTests(unittest.TestCase):
     def test_panel_image_line_uses_retina_point_size(self):
         with tempfile.TemporaryDirectory() as tmp:
             panel = make_panel(Path(tmp) / "panel.png")
-            with mock.patch.object(render, "b64", return_value="image-data"):
-                line = render.panel_image_line(panel)
-            self.assertEqual("| image=image-data width=10.0 height=5.0", line)
+            line = render.panel_image_line(panel)
+            encoded = base64.b64encode(panel.read_bytes()).decode()
+            self.assertEqual(f"| image={encoded} width=10.0 height=5.0", line)
 
     def test_claude_windows_render_as_two_short_retina_images(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -520,6 +521,7 @@ class RenderCompatibilityTests(unittest.TestCase):
 
             output = io.StringIO()
             with (
+                mock.patch.object(render, "load_vendors", return_value=dict.fromkeys(render.VENDORS, True)),
                 mock.patch.object(render, "RAW", claude),
                 mock.patch.object(render, "CACHE", claude),
                 mock.patch.object(render, "CODEX_RAW", root / "missing-codex.json"),
@@ -540,8 +542,8 @@ class RenderCompatibilityTests(unittest.TestCase):
                 render.main()
 
             self.assertIn("Kimi · 重新登录", output.getvalue())
-            self.assertIsNone(menubar.call_args.kwargs["kimi_five"])
-            self.assertIsNone(menubar.call_args.kwargs["kimi_cycle"])
+            self.assertTrue(output.getvalue().startswith("用量 |"))
+            menubar.assert_not_called()
 
     def test_cursor_weekly_gets_g7d_column_and_panel(self):
         with tempfile.TemporaryDirectory() as tmp:

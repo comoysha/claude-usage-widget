@@ -1,18 +1,19 @@
 # Claude Code + Codex + Kimi Usage Widget
 
 一个 macOS 菜单栏小组件（基于 [SwiftBar](https://github.com/swiftbar/SwiftBar)），
-在同一个 SwiftBar 入口中分区显示 **Claude Code**、**Codex**、**Kimi Code** 与
-**Cursor / Grok** 的官方用量，并把「已用用量%」和「已过时间%」并排对比，帮你判断烧钱节奏。同时把
+在同一个 SwiftBar 入口中分区显示 **Claude Code**、**Codex**、**Kimi Code**、
+**Cursor / Grok** 和 **Google Antigravity** 的官方用量，并把「已用用量%」和「已过时间%」并排对比，帮你判断烧钱节奏。同时把
 每个窗口终点时的用量记进日志。
 
-Claude 可用时，菜单栏图标最多七列（`C5h`、`C7d`、`X5h`、`X7d`、`K5h`、`K30d`、`G7d`），
+菜单栏图标最多九列（`C5h`、`C7d`、`X5h`、`X7d`、`K5h`、`K30d`、`G7d`、`A5h`、`A7d`），
 每列两行：**时间% / 用量%**；某一侧不可用时只隐藏该侧的列；
-点开后是四个独立的 iOS 风格分区：Claude Code 保留 5 小时与 7 天窗口；为避免
+点开后可查看各供应商分区。Claude Code 保留 5 小时与 7 天窗口；为避免
 SwiftBar 对过高菜单图片重采样，Claude 的两个窗口分别使用一张 Retina 图片，并用
 菜单分隔线隔开，避免 SwiftBar 2.1.1 把连续的第二张图片从低分辨率中间位图绘制；
 Codex 显示 5 小时（视套餐）与 7 天窗口；Kimi 显示 5 小时窗口与订阅周期窗口
 （约 30 天，即 Kimi 控制台的「总使用量」，重置时间跟随下次续费时间）；
 Cursor 显示与 Grok Bot / Grok apps 共用的 **Weekly usage limit**（仅 `G7d`，无 5 小时窗口）。
+Google Antigravity 的顶部 `A5h`、`A7d` 分别显示该窗口用量最高的模型组及其已过时间。下拉菜单按模型组展开各窗口的进度图。可以在菜单的「供应商」中勾选或隐藏。
 各侧独立降级：任一侧抓取失败、登录失效或接口返回空用量时，仅该分区显示
 “重新登录/无数据”，其余分区仍正常刷新和展示。
 每张进度图会在 SwiftBar 输出里显式携带 Retina 点尺寸，并保持为单窗口高度，避免
@@ -31,10 +32,12 @@ SwiftBar 每 5 分钟触发一次 [`plugins/claude-usage.5m.sh`](plugins/claude-
    用量，写入 `kimi_last_fetch.json`；
 4. 跑 [`fetch_cursor_usage.py`](fetch_cursor_usage.py) 用 Cursor 桌面端 accessToken
    抓 Weekly usage limit，写入 `cursor_last_fetch.json`；
-5. 跑 [`render.py`](render.py)，把四份数据生成同一个 SwiftBar 菜栏入口与四个分区。
+5. 若已启用 Google Antigravity，跑 [`antigravity_usage.py`](antigravity_usage.py)，调用官方 CLI
+   的 [`/usage` 命令](https://antigravity.google/docs/cli/headless/)，将各模型组的额度写入 `antigravity_last_fetch.json`；
+6. 跑 [`render.py`](render.py)，将启用的用量数据生成同一个 SwiftBar 菜单。
 
 本次结果文件都用同目录临时文件写入，再原子替换到 `last_fetch.json` /
-`codex_last_fetch.json` / `kimi_last_fetch.json` / `cursor_last_fetch.json`。这样自动刷新、手动“立即刷新”和
+`codex_last_fetch.json` / `kimi_last_fetch.json` / `cursor_last_fetch.json` / `antigravity_last_fetch.json`。这样自动刷新、手动“立即刷新”和
 SwiftBar 自己的重跑即使短暂重叠，读方也不会看到半截 JSON 或空文件。
 
 时间% 由 `render.py` 在每个 tick 本地重算，倒计时随之更新，因此显示始终是「活」的，
@@ -212,6 +215,7 @@ python3 window_log.py
 6. **确保 Kimi 桌面端（Kimi Work）已登录**（Kimi 分区的 accessToken 来源；
    桌面端常驻运行时令牌自动保活）
 7. **确保 Cursor 已登录**（Cursor / Grok 分区读本地 `cursorAuth/accessToken`）
+8. 使用 Google Antigravity 分区时，安装并登录官方 Antigravity CLI（`agy`）。组件查询额度，不发送模型请求。
 
 ## 文件一览
 
@@ -222,7 +226,8 @@ python3 window_log.py
 | `fetch_codex_usage.py` | 只读 Codex 本地会话中的官方限额快照，不读取凭据 |
 | `fetch_kimi_usage.py` | 复用 Kimi 桌面端网页会话，调官网计费接口；限流节流 |
 | `fetch_cursor_usage.py` | 只读 Cursor accessToken，调 api2 Weekly usage；限流节流 |
-| `render.py` | 读四侧缓存，生成共用菜单栏 + 四个独立面板 |
+| `antigravity_usage.py` | 通过官方 CLI 读取 Antigravity 的模型组额度 |
+| `render.py` | 读用量快照，生成共用菜单栏和各供应商分区 |
 | `imggen.py` | 把菜单栏图标与面板画成 iOS 风格 PNG（2x 视网膜）|
 | `window_log.py` | 记录每个窗口终点用量，输出 JSONL + MD 日志 |
 | `diag.py` | 只读排错工具（不打印任何密钥）|
@@ -231,6 +236,7 @@ python3 window_log.py
 | `codex_last_fetch.json` | 本次 tick 读取到的 Codex 限额快照或错误 |
 | `kimi_last_fetch.json` | 本次 tick 读取到的 Kimi 用量快照或错误 |
 | `cursor_last_fetch.json` | 本次 tick 读取到的 Cursor weekly 用量或错误 |
+| `antigravity_last_fetch.json` | 本次 Antigravity 模型组额度快照或错误 |
 | `.org.json` | 缓存的聊天组织 UUID（非机密）|
 | `.last_attempt` / `.kimi_last_attempt` / `.cursor_last_attempt` | 节流触碰文件，把真实请求限到每 5 分钟一次 |
 | `window_log.jsonl` / `window_log.md` | 窗口终点用量日志（原始 / 人看）|
