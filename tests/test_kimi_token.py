@@ -124,6 +124,21 @@ class QuotaTests(unittest.TestCase):
         self.assertEqual(out["five_hour"]["utilization"], 100.0)
         self.assertEqual(out["cycle"]["utilization"], 8.0)
 
+    def test_cycle_only_without_five_hour_usages_normalizes(self):
+        data = {"totalQuota": {"limit": "100", "used": "5", "remaining": "95"}}
+        sub = {"purchaseSubscription": {
+            "goods": {"title": "Go"},
+            "currentStartTime": "2026-12-01T01:23:13Z",
+            "nextBillingTime": "2026-12-31T01:23:13Z",
+        }}
+        out = k.normalize(data, sub)
+        self.assertIsNone(out["five_hour"])
+        self.assertEqual(out["plan"], "Go")
+        self.assertEqual(out["cycle"]["utilization"], 5.0)
+        self.assertEqual(out["cycle"]["starts_at"], "2026-12-01T01:23:13Z")
+        self.assertEqual(out["cycle"]["resets_at"], "2026-12-31T01:23:13Z")
+        self.assertTrue(k._is_usable(out))
+
 
 class RollOverTests(unittest.TestCase):
     def test_past_five_hour_window_rolls_to_zero(self):

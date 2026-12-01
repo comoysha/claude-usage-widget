@@ -95,7 +95,7 @@ def quota_recovered(provider: str):
         ts = win.get("resets_at")
         resets = datetime.fromtimestamp(ts, timezone.utc) if ts else None
     elif provider == "kimi":
-        win = data.get("five_hour") or {}
+        win = data.get("five_hour") or data.get("cycle") or {}
         util, resets = win.get("utilization"), parse_ts(win.get("resets_at"))
     else:
         return False, "未知供应商"

@@ -261,14 +261,14 @@ def normalize(data, sub):
             break
     if usage is None and isinstance(usages, list) and usages:
         usage = usages[0] if isinstance(usages[0], dict) else None
-    if usage is None:
-        return out
-    five_used = five_reset = None
-    for lim in usage.get("limits") or []:
-        w = _window_from_limit(lim)
-        if w and FIVE_H_MIN in w:
-            five_used, five_reset = w[FIVE_H_MIN]
-    out["five_hour"] = {"utilization": five_used, "resets_at": five_reset}
+    if usage is not None:
+        five_used = five_reset = None
+        for lim in usage.get("limits") or []:
+            w = _window_from_limit(lim)
+            if w and FIVE_H_MIN in w:
+                five_used, five_reset = w[FIVE_H_MIN]
+        if five_used is not None:
+            out["five_hour"] = {"utilization": five_used, "resets_at": five_reset}
     total = data.get("totalQuota")
     cycle_used = _quota_used_pct(total)
     if cycle_used is not None:
@@ -282,8 +282,10 @@ def normalize(data, sub):
 
 
 def _is_usable(data):
-    return isinstance(data, dict) and not data.get("error") and \
-        (data.get("five_hour") or {}).get("utilization") is not None
+    if not isinstance(data, dict) or data.get("error"):
+        return False
+    return any((data.get(k) or {}).get("utilization") is not None
+               for k in ("five_hour", "cycle"))
 
 
 def _parse_iso(s):
@@ -361,10 +363,10 @@ def fetch_usage(force=False):
             return prev
         raise
     norm = normalize(j, sub)
-    if norm["five_hour"]["utilization"] is not None:
+    if _is_usable(norm):
         RAW.write_text(json.dumps(norm, indent=2))
         return norm
-    raise TransientFetchError("Kimi 返回里没有 FEATURE_CODING 用量窗口")
+    raise TransientFetchError("Kimi 返回里没有可用用量窗口")
 
 
 if __name__ == "__main__":
