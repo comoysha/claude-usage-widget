@@ -50,28 +50,37 @@ def quota_groups(data):
     return groups.items() if isinstance(groups, dict) else ()
 
 
-def fetch_usage():
-    cli = shutil.which("agy") or Path.home() / ".local/bin/agy"
-    try:
-        result = subprocess.run(
-            [cli, "--print", "/usage", "--output-format", "json", "--print-timeout", "8s",
-             "--log-file", os.devnull, "--settings", '{"disableSlashCommands":false}'],
-            cwd=Path.home(), stdin=subprocess.DEVNULL, capture_output=True,
-            encoding="utf-8", errors="replace", timeout=12, check=True,
-            env={**os.environ, "TZ": "Asia/Shanghai"},
-        )
-    except FileNotFoundError:
-        return {"error": "未找到 Antigravity CLI"}
-    except subprocess.TimeoutExpired:
-        return {"error": "Antigravity 用量查询超时"}
-    except (OSError, subprocess.CalledProcessError):
-        return {"error": "Antigravity CLI 无法读取用量"}
-
+def _run_usage_cli(cli):
+    result = subprocess.run(
+        [cli, "--print", "/usage", "--output-format", "json", "--print-timeout", "45s",
+         "--log-file", os.devnull, "--settings", '{"disableSlashCommands":false}'],
+        cwd=Path.home(), stdin=subprocess.DEVNULL, capture_output=True,
+        encoding="utf-8", errors="replace", timeout=50, check=True,
+        env={**os.environ, "TZ": "Asia/Shanghai"},
+    )
     try:
         groups = parse_report(json.loads(result.stdout))
     except (AttributeError, KeyError, TypeError, ValueError):
         groups = {}
     return {"groups": groups} if groups else {"error": "Antigravity CLI 暂无额度数据"}
+
+
+def fetch_usage():
+    cli = shutil.which("agy") or Path.home() / ".local/bin/agy"
+    last_error = None
+    for _ in range(2):
+        try:
+            payload = _run_usage_cli(cli)
+            if "groups" in payload:
+                return payload
+            last_error = payload
+        except FileNotFoundError:
+            return {"error": "未找到 Antigravity CLI"}
+        except subprocess.TimeoutExpired:
+            last_error = {"error": "Antigravity 用量查询超时"}
+        except (OSError, subprocess.CalledProcessError):
+            last_error = {"error": "Antigravity CLI 无法读取用量"}
+    return last_error or {"error": "Antigravity CLI 暂无额度数据"}
 
 
 if __name__ == "__main__" and load_vendors()["antigravity"]:

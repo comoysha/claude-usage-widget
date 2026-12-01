@@ -1,5 +1,6 @@
 import io
 import json
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -97,6 +98,40 @@ class AntigravityUsageTests(unittest.TestCase):
                 with Image.open(root / "menubar.png") as image:
                     self.assertEqual(image.size, (148, 44))
                 self.assertIn("\nGoogle Antigravity\n", output.getvalue())
+
+    def test_fetch_usage_retries_once_on_timeout(self):
+        report = {
+            "status": "SUCCESS",
+            "command": {"name": "usage", "data": {"groups": [
+                {"name": "Gemini Models", "buckets": [
+                    {"window": "5h", "remaining_fraction": 0.5},
+                ]},
+            ]}},
+        }
+        proc = subprocess.CompletedProcess(
+            args=["agy"], returncode=0, stdout=json.dumps(report), stderr="",
+        )
+        with (
+            mock.patch.object(antigravity_usage.shutil, "which", return_value="/usr/bin/agy"),
+            mock.patch.object(
+                antigravity_usage.subprocess, "run",
+                side_effect=[subprocess.TimeoutExpired("agy", 50), proc],
+            ) as run_mock,
+        ):
+            result = antigravity_usage.fetch_usage()
+        self.assertEqual(run_mock.call_count, 2)
+        self.assertEqual(result["groups"]["Gemini Models"]["5h"]["used_pct"], 50)
+
+    def test_antigravity_section_shows_error_detail_when_empty(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "snapshot.json"
+            path.write_text('{"error": "Antigravity 用量查询超时"}')
+            with mock.patch.object(antigravity_usage, "RAW", path):
+                rows = render.antigravity_section({}, render.antigravity_error())
+        self.assertEqual(rows, [
+            "Google Antigravity · 暂无数据 | color=#8E8E93",
+            "--Antigravity 用量查询超时 | color=#8E8E93",
+        ])
 
 
 if __name__ == "__main__":

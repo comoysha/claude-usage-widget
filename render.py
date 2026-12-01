@@ -200,7 +200,15 @@ def antigravity_windows(now):
     return groups
 
 
-def antigravity_section(groups):
+def antigravity_error():
+    try:
+        data = json.loads(antigravity_usage.RAW.read_text())
+    except (OSError, ValueError):
+        return ""
+    return str(data.get("error", "")) if isinstance(data, dict) else ""
+
+
+def antigravity_section(groups, error=""):
     title = VENDORS["antigravity"]
     rows = []
     for index, (group, windows) in enumerate(groups.items()):
@@ -216,7 +224,12 @@ def antigravity_section(groups):
                 # SwiftBar can blur the second of two adjacent image-only rows.
                 rows.append("---")
             rows.append(panel_image_line(image))
-    return [title, *rows] if rows else [f"{title} · 暂无数据 | color=#8E8E93"]
+    if rows:
+        return [title, *rows]
+    lines = [f"{title} · 暂无数据 | color=#8E8E93"]
+    if error:
+        lines.append(f"--{str(error)[:100]} | color=#8E8E93")
+    return lines
 
 
 def main():
@@ -410,7 +423,7 @@ def main():
             lines.append("--%s | color=#8E8E93" % str(cursor_err)[:100])
         sections.append(lines)
     if vendors["antigravity"]:
-        sections.append(antigravity_section(antigravity))
+        sections.append(antigravity_section(antigravity, antigravity_error() if not antigravity else ""))
     for sec in sections:
         print("---")
         for line in sec:
