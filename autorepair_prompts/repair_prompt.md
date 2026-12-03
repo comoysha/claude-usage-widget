@@ -33,9 +33,35 @@
 2. **绝不写官方客户端配置或消耗轮换 `refresh_token`**：禁止修改任何官方客户端的文件，禁止在排查时调用会消耗一次性/轮换 `refresh_token` 的接口导致用户官方客户端掉线。
 3. **绝不打印或提交密钥**：任何 token、cookie、session key、webhook URL 都不得出现在日志、stdout、测试样例或代码 diff 中。
 4. **最小白名单修改**：仅允许修改故障供应商对应的白名单 fetcher/解析文件及新增对应的单元测试，禁止顺手重构无关模块或修改已有测试的原有断言。
-5. **禁止自行提交或合并**：**严禁自己执行 `git commit`、`git push` 或 `gh pr merge`**。所有改动留在工作区，交由后续独立审查与确定性门禁处理。
+5. **禁止自行提交或合并**：**严禁自己执行 `git commit`、`git push` 或 `gh pr merge`**。所有改动留在工作区，必须通过确定性发布脚本 `python3 -m autorepair.publish` 执行门禁、提 PR、等 CI、自动合并与飞书结果汇报。
 
-## 四、最终汇报格式
+## 四、执行闭环与发布步骤
+
+1. **先读主库健康快照定位故障供应商**：运行 `python3 -m autorepair.health --json --repo-root /Users/xiayue/claude-usage-widget`，记录当前 worktree 的基线提交 `BASE_SHA=$(git rev-parse HEAD)`。
+2. **定位根因并做最小修复**：严格按「一、二、三」节要求排查；若能修复，只改该供应商白名单文件并新增单元测试，本地跑通 `python3 -m unittest discover -s tests -v`。
+3. **独立只读审查**：起一个只读 subagent，对照 `autorepair_prompts/review_prompt.md` 审查当前 `git diff`，确认输出 `"approved": true`。
+4. **交由确定性脚本门禁、提 PR、自动合并并回报飞书**：
+   - 修复完成时运行：
+     ```bash
+     python3 -m autorepair.publish \
+       --vendor <vendor> \
+       --base "$BASE_SHA" \
+       --root-cause "<一句话根因>" \
+       --worktree "$PWD" \
+       --main-repo /Users/xiayue/claude-usage-widget \
+       --review-approved
+     ```
+   - 确认 `unfixable` 时运行（会自动标记 `needs_attention` 熔断并推送飞书人工介入通知）：
+     ```bash
+     python3 -m autorepair.publish \
+       --vendor <vendor> \
+       --status unfixable \
+       --root-cause "<一句话根因>" \
+       --manual-action "<需要用户执行的动作>" \
+       --main-repo /Users/xiayue/claude-usage-widget
+     ```
+
+## 五、最终汇报格式
 
 修复或排查结束后，必须在最后输出一个合法的 JSON 对象（不要省略任何字段）：
 

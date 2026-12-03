@@ -5,19 +5,19 @@
 自愈系统采用「**零消耗前置巡检 + 按需唤醒 Agent + 独立只读审查 + 确定性门禁 + Watchdog 兜底**」的闭环架构：
 
 1. **每小时 0 消耗巡检（Precheck）**：
-   Orca `automations` 每小时执行一次 `--precheck` 命令：
+   Orca `automations` 每小时执行一次 `--orca-precheck` 命令（Orca 约定：退出码 `0` 继续唤醒 Agent，非零则跳过本次运行）：
    ```bash
-   python3 -m autorepair.health --precheck --retry-failed
+   python3 -m autorepair.health --orca-precheck --retry-failed --repo-root /ABS/PATH/TO/claude-usage-widget
    ```
-   仅当检测到供应商连续故障且满足触发条件时，才返回非零退出码唤醒修复 Agent；健康时直接退出 0，不消耗任何模型额度，并更新 `.autorepair/heartbeat.json`。
+   健康、关闭开关或已熔断（`needs_attention`）时均退出 `1`，不消耗任何模型额度，并更新 `.autorepair/heartbeat.json`；仅当检测到已启用供应商复测仍失败时，发送「已触发自动修复」飞书通知并退出 `0` 唤醒修复 Agent。
 2. **故障唤醒修复 Agent**：
-   修复 Agent 使用 `autorepair_prompts/repair_prompt.md` 作为系统指令，在隔离工作区排查本机凭据入口、定位根因、修改白名单 fetcher 文件并补充单元测试。
+   修复 Agent（默认 `antigravity` + `gemini-4-neon-low` + `effort=low`）依据 `autorepair_prompts/repair_prompt.md` 在隔离 worktree 中排查本机凭据入口、定位根因、修改白名单 fetcher 文件并补充单元测试。
 3. **独立只读审查**：
    修复完成后，由独立的只读审查 Agent 依据 `autorepair_prompts/review_prompt.md` 核查 diff，确认无越界修改、无密钥泄漏且测试覆盖根因。
-4. **确定性门禁（Gates）**：
-   运行 `python3 -m autorepair.gates` 执行全量单测、白名单路径校验与敏感信息扫描。
+4. **确定性门禁与发布流水线（`autorepair.publish`）**：
+   运行 `python3 -m autorepair.publish` 统一执行四重门禁（diff 白名单 / 密钥扫描 / 全量单测 / 真机实测）、提交分支并创建 PR、等待 GitHub `tests` CI 绿灯。
 5. **CI 绿灯后合并与主库刷新**：
-   推送分支并创建 PR，等待 GitHub `tests` CI 绿灯后合并。合并后拉取主库刷新本地 SwiftBar 运行环境；若刷新或验证失败则回滚至上一稳定提交并发送飞书告警。
+   若 `.autorepair/config.json` 中 `"auto_merge": true`，脚本自动 squash merge PR、拉取主库并执行 `force_refresh.sh` 刷新本地 SwiftBar，随后发送飞书成功/失败通知；若刷新失败则自动回滚主库至上一稳定提交并发送飞书告警。
 6. **Watchdog 独立兜底**：
    macOS `launchd` 每小时运行 `autorepair_watchdog.py`，检查 `.autorepair/heartbeat.json` 是否超过 90 分钟（`5400` 秒）未更新。若巡检本身停摆，立即发送一次飞书告警卡片，恢复后发送一次恢复卡片。
 
@@ -50,10 +50,14 @@
 ```bash
 orca automations create \
   --name "claude-usage-autorepair" \
-  --repo "/ABS/PATH/TO/claude-usage-widget" \
-  --cron "0 * * * *" \
-  --precheck "python3 -m autorepair.health --precheck --retry-failed" \
-  --prompt-file "/ABS/PATH/TO/claude-usage-widget/autorepair_prompts/repair_prompt.md"
+  --repo "path:/ABS/PATH/TO/claude-usage-widget" \
+  --trigger hourly \
+  --precheck "python3 -m autorepair.health --orca-precheck --retry-failed --repo-root /ABS/PATH/TO/claude-usage-widget" \
+  --precheck-timeout 90 \
+  --provider antigravity \
+  --extra-agent-args="--model gemini-4-neon-low --effort low" \
+  --prompt "你是 claude-usage-widget 的自动修复 Agent。请先完整阅读 autorepair_prompts/repair_prompt.md 并严格按其中协议执行排查、修复、独立只读审查与 python3 -m autorepair.publish 发布流程。" \
+  --enabled
 ```
 
 ### 3.2 安装 macOS `launchd` Watchdog

@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from . import state
 from .config import REPO_ROOT, atomic_write_json, load_config, state_dir
 
 VENDOR_SPECS: Dict[str, Dict[str, Any]] = {
@@ -292,13 +293,119 @@ def run_health_check(
     return summary
 
 
+def evaluate_orca_precheck(
+    *,
+    repo_root: Optional[Path] = None,
+    retry_failed: bool = True,
+    now: Optional[float] = None,
+    cfg: Optional[Dict[str, Any]] = None,
+    enabled_vendors: Optional[Dict[str, bool]] = None,
+    runner: Optional[Callable[[List[str], Path], subprocess.CompletedProcess]] = None,
+    sender: Optional[state.CardSender] = None,
+    notify: bool = True,
+) -> Tuple[bool, Dict[str, Any]]:
+    """Evaluate Orca precheck semantics: return (should_wake_agent, summary).
+
+    Orca treats exit code 0 as "continue and wake agent" and non-zero as "skip run".
+    This helper always updates heartbeat.json, respects config.enabled and
+    needs_attention circuit breakers, flushes Feishu outbox, and sends a trigger
+    notification (with cooldown) when waking the repair agent.
+    """
+    root = Path(repo_root) if repo_root is not None else REPO_ROOT
+    config = cfg if cfg is not None else load_config(repo_root=root)
+    ts = now if now is not None else time.time()
+
+    summary = run_health_check(
+        repo_root=root,
+        retry_failed=retry_failed,
+        write_heartbeat=True,
+        now=ts,
+        cfg=config,
+        enabled_vendors=enabled_vendors,
+        runner=runner,
+    )
+
+    if notify:
+        try:
+            state.flush_outbox(repo_root=root, sender=sender, now=ts)
+        except Exception:  # noqa: BLE001
+            pass
+
+    if not config.get("enabled", False):
+        summary["precheck_action"] = "skip_disabled"
+        return False, summary
+
+    unhealthy = list(summary.get("unhealthy_vendors") or [])
+    if not unhealthy:
+        summary["precheck_action"] = "skip_healthy"
+        return False, summary
+
+    actionable: List[str] = []
+    skipped_attention: List[str] = []
+    for vendor in unhealthy:
+        incident = state.load_incident(vendor, root)
+        if incident and incident.get("state") == "needs_attention":
+            skipped_attention.append(vendor)
+        else:
+            actionable.append(vendor)
+
+    summary["actionable_vendors"] = actionable
+    summary["skipped_needs_attention"] = skipped_attention
+
+    if not actionable:
+        summary["precheck_action"] = "skip_needs_attention"
+        return False, summary
+
+    if notify:
+        for vendor in actionable:
+            info = (summary.get("vendors") or {}).get(vendor, {})
+            reason = str(info.get("reason") or "unknown")
+            state.open_or_get_incident(vendor, reason, repo_root=root, now=ts)
+            md = (
+                f"**故障供应商**：`{vendor}`\n"
+                f"**复测结果**：仍异常（`{reason}`）\n"
+                f"**动作**：已唤醒自愈 Agent 开始自动排查与修复"
+            )
+            state.notify_with_cooldown(
+                vendor,
+                "repair_triggered",
+                f"已触发自动修复：{vendor}",
+                md,
+                level="warning",
+                note="修复完成后将自动执行门禁、CI 检查并回报结果。",
+                repo_root=root,
+                cfg=config,
+                now=ts,
+                sender=sender,
+            )
+
+    summary["precheck_action"] = "wake_agent"
+    return True, summary
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Autorepair health checker")
     parser.add_argument("--precheck", action="store_true", help="Exit 1 if any enabled vendor is unhealthy")
+    parser.add_argument(
+        "--orca-precheck",
+        action="store_true",
+        help="Orca automation precheck: exit 0 to wake agent when actionable failure detected, exit 1 to skip",
+    )
     parser.add_argument("--retry-failed", action="store_true", help="Re-run fetcher once for unhealthy vendors")
+    parser.add_argument("--no-notify", action="store_true", help="Disable Feishu notifications in --orca-precheck")
     parser.add_argument("--json", action="store_true", help="Print JSON summary to stdout")
     parser.add_argument("--repo-root", type=Path, default=None, help="Repository root path")
     args = parser.parse_args(argv)
+
+    if args.orca_precheck:
+        should_wake, summary = evaluate_orca_precheck(
+            repo_root=args.repo_root,
+            retry_failed=args.retry_failed,
+            notify=not args.no_notify,
+        )
+        if args.json or should_wake:
+            print(json.dumps(summary, ensure_ascii=False, indent=2))
+        return 0 if should_wake else 1
 
     summary = run_health_check(
         repo_root=args.repo_root,
