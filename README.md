@@ -83,19 +83,19 @@ Kimi 分区走 Kimi 官网的 Connect-RPC 网关，与 kimi.com 设置页和 Kim
 accessToken 过期后由 Kimi 桌面端自动刷新；若桌面端退出登录，Kimi 分区会显示
 “重新登录”，不影响 Claude / Codex / Cursor 分区。
 
-### Cursor / Grok 数据来源
+### Grok Build / Cursor 数据来源
 
-Cursor Premium（The X Subscription）的 **Weekly usage limit** 是一个与 Grok Bot /
+Grok Build / Cursor（The X Subscription）的 **Weekly usage limit** 是一个与 Grok Bot /
 Grok apps 共用的周池，编辑器设置页与 `grok.com/dashboard` Usage 同源；**没有 5 小时窗口**，
 本组件只映射为 `G7d`：
 
-1. 从 Cursor 桌面端 VS Code 状态库
+1. 优先读取 Grok Build CLI 的本地会话凭据（`~/.grok/auth.json` 中的
+   `cursor::session.key`，有效期约 60 天且随 CLI 运行保持更新），并回退到
+   Grok Build / Cursor 桌面端 VS Code 状态库
    （`~/Library/Application Support/Cursor/User/globalStorage/state.vscdb`）
-   只读取出 `cursorAuth/accessToken`。新版 Cursor 会把该值加密成
-   `cursor-safe-storage:v1:` + base64(Chromium v10 AES)，密钥在钥匙串
-   `Cursor Safe Storage`——与 Claude Desktop cookie 同一套方案；旧版明文 JWT
-   直接透传。解密后的令牌现用现弃，**不落明文、不打印、不写回 DB**，也不碰
-   `refreshToken`（JWT 本身是长寿命的，不像 Kimi 那 15 分钟 access）。
+   里的 `cursorAuth/accessToken`（有效期约 25 小时，若被加密成
+   `cursor-safe-storage:v1:` + base64(Chromium v10 AES)，则用钥匙串
+   `Cursor Safe Storage` 解密）。按未过期且剩余有效期更长的令牌优先尝试，401/403 时自动切换备用来源。全程**不落明文、不打印、不写回 DB 或 auth.json**，也不碰 `refresh_token` / `refreshToken`。
 2. `POST https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage`
    拿到 `planUsage.totalPercentUsed`（与 UI「10% used」同一字段，按百分数直接读）与
    `billingCycleStart` / `billingCycleEnd`；
@@ -103,7 +103,7 @@ Grok apps 共用的周池，编辑器设置页与 `grok.com/dashboard` Usage 同
    `includedUsageResetsAt`。
 3. 时间% 用本周 `starts_at`→`resets_at` 跨度计算（通常正好 7 天）。
 
-若 Cursor 退出登录或解密/鉴权失败，Cursor 分区显示“重新登录”，不影响其它分区。
+若所有本地凭据均过期或鉴权失败，Grok 分区显示“重新登录”，不影响其它分区。
 
 ### 凭据模型（重要）
 
@@ -214,7 +214,7 @@ python3 window_log.py
    一次请求（Codex 分区才会产生本地限额快照）
 6. **确保 Kimi 桌面端（Kimi Work）已登录**（Kimi 分区的 accessToken 来源；
    桌面端常驻运行时令牌自动保活）
-7. **确保 Cursor 已登录**（Cursor / Grok 分区读本地 `cursorAuth/accessToken`）
+7. **确保 Grok Build 已登录**（Grok 分区优先读 `~/.grok/auth.json` 的 `cursor::session.key`，并兼容桌面端 `cursorAuth/accessToken`）
 8. 使用 Google Antigravity 分区时，安装并登录官方 Antigravity CLI（`agy`）。组件查询额度，不发送模型请求。
 
 ## 文件一览

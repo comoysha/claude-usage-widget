@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 """Fetch Cursor / Grok shared weekly usage from Cursor's dashboard API.
 
-Cursor Premium (The X Subscription) exposes one weekly included-usage pool
-shared across Cursor, Grok Bot, and the Grok apps — the same bar the editor
-shows as "Weekly usage limit". There is no 5-hour window.
+Grok Build / Cursor (The X Subscription) exposes one weekly included-usage pool
+shared across Grok Build, Cursor, Grok Bot, and the Grok apps — the same bar
+shown as "Weekly usage limit". There is no 5-hour window.
 
-Auth is the desktop session JWT stored in Cursor's VS Code state DB
-(``cursorAuth/accessToken``). Recent Cursor builds encrypt that value at rest
-as ``cursor-safe-storage:v1:`` + base64(Chromium v10 AES), using the macOS
-keychain item ``Cursor Safe Storage`` — same scheme as Claude Desktop cookies.
-We decrypt in memory, never print the token, and never write the DB. The JWT
-itself is long-lived (no refresh needed); we intentionally do not touch
-``cursorAuth/refreshToken``.
+Auth reads (READ ONLY — never prints tokens, never writes DB or auth.json):
+1. Grok Build CLI session in ``~/.grok/auth.json`` (``cursor::session.key``),
+   which holds a long-lived (~60 day) ``grok_build_cli`` session JWT kept fresh
+   by the ``grok`` CLI.
+2. Desktop session JWT in ``state.vscdb`` (``cursorAuth/accessToken``),
+   decrypted via macOS keychain item ``Cursor Safe Storage`` when encrypted with
+   ``cursor-safe-storage:v1:``. Desktop access tokens expire much sooner (~25h)
+   when the desktop app is not kept open, so unexpired tokens with longer
+   remaining validity are preferred and 401/403 falls back across sources.
+   We intentionally do not touch ``refresh_token`` / ``cursorAuth/refreshToken``.
 
 Calls (same Connect-RPC the editor uses against ``api2.cursor.sh``):
 
@@ -44,6 +47,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 RAW = HERE / "cursor_last_fetch.json"
 STAMP = HERE / ".cursor_last_attempt"
+GROK_AUTH = Path.home() / ".grok" / "auth.json"
 STATE_DB = (Path.home() / "Library/Application Support/Cursor/User/"
             "globalStorage/state.vscdb")
 SAFE_STORAGE_SVC = "Cursor Safe Storage"  # Electron safeStorage keychain item
@@ -120,10 +124,55 @@ def _decrypt_safe_storage(blob):
         raise AuthenticationError("Cursor 认证失效：解密结果不是 UTF-8") from e
 
 
-def _access_token():
-    """Read + decrypt Cursor's desktop access JWT (READ ONLY). Never printed."""
+def _jwt_exp(token):
+    """Return numeric JWT ``exp`` claim if readable, else None."""
+    try:
+        parts = token.split(".")
+        if len(parts) != 3:
+            return None
+        pad = parts[1] + "=" * (-len(parts[1]) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(pad))
+        exp = payload.get("exp") if isinstance(payload, dict) else None
+        if isinstance(exp, (int, float)) and not isinstance(exp, bool):
+            return float(exp)
+    except Exception:
+        pass
+    return None
+
+
+def _grok_cli_token():
+    """Read Grok Build CLI session JWT from ``~/.grok/auth.json`` (READ ONLY)."""
+    if not GROK_AUTH.exists():
+        return None
+    try:
+        data = json.loads(GROK_AUTH.read_text())
+    except Exception as e:
+        raise TransientFetchError("读 ~/.grok/auth.json 失败：%s" % e) from e
+    if not isinstance(data, dict):
+        return None
+    session = data.get("cursor::session")
+    if not isinstance(session, dict) or not isinstance(session.get("key"), str):
+        session = next(
+            (
+                v for v in data.values()
+                if isinstance(v, dict)
+                and isinstance(v.get("key"), str)
+                and "cursor" in str(v.get("oidc_issuer", "")).lower()
+            ),
+            None,
+        )
+    tok = ((session or {}).get("key") or "").strip()
+    if not tok or tok.count(".") != 2:
+        return None
+    return tok
+
+
+def _desktop_token():
+    """Read + decrypt Grok Build / Cursor desktop access JWT (READ ONLY)."""
     if not STATE_DB.exists():
-        raise AuthenticationError("Cursor 认证失效：找不到本地登录状态（先登录 Cursor）")
+        raise AuthenticationError(
+            "Grok Build / Cursor 认证失效：找不到本地登录状态（先登录 Grok Build 或 Cursor）"
+        )
     try:
         con = sqlite3.connect(f"file:{STATE_DB}?mode=ro", uri=True)
     except sqlite3.Error as e:
@@ -137,11 +186,57 @@ def _access_token():
         con.close()
     tok = (row[0] if row else None) or ""
     if not isinstance(tok, str) or not tok.strip():
-        raise AuthenticationError("Cursor 认证失效：本地没有 accessToken（重新登录 Cursor）")
+        raise AuthenticationError(
+            "Grok Build / Cursor 认证失效：本地没有 accessToken（重新登录 Grok Build）"
+        )
     plain = _decrypt_safe_storage(tok.strip())
     if not plain or plain.count(".") != 2:
-        raise AuthenticationError("Cursor 认证失效：解密后不是有效 JWT（重新登录 Cursor）")
+        raise AuthenticationError(
+            "Grok Build / Cursor 认证失效：解密后不是有效 JWT（重新登录 Grok Build）"
+        )
     return plain
+
+
+def _candidate_tokens():
+    """Return candidate JWTs ordered by freshness (unexpired, longest TTL first)."""
+    tokens = []
+    errors = []
+    for idx, reader in enumerate((_grok_cli_token, _desktop_token)):
+        try:
+            tok = reader()
+        except (AuthenticationError, TransientFetchError) as e:
+            errors.append(e)
+            continue
+        if tok and all(existing != tok for _, _, existing in tokens):
+            tokens.append((idx, _jwt_exp(tok), tok))
+
+    if not tokens:
+        for err in errors:
+            if isinstance(err, AuthenticationError):
+                raise err
+        if errors:
+            raise errors[0]
+        raise AuthenticationError(
+            "Grok Build / Cursor 认证失效：找不到本地登录凭证（请登录 Grok Build）"
+        )
+
+    now = time.time()
+
+    def sort_key(item):
+        idx, exp, _ = item
+        if exp is None:
+            return (0, 0.0, idx)
+        if exp > now:
+            return (0, -exp, idx)
+        return (1, -exp, idx)
+
+    tokens.sort(key=sort_key)
+    return [tok for _, _, tok in tokens]
+
+
+def _access_token():
+    """Return the best available session JWT (READ ONLY). Never printed."""
+    return _candidate_tokens()[0]
 
 
 def _post(url, token, payload=None, timeout=20):
@@ -167,16 +262,23 @@ def _curl(url, token, payload=None):
     last_detail = ""
     status = 0
     for attempt in range(REQUEST_ATTEMPTS):
-        # Re-read the token each attempt in case Cursor rotated it mid-flight.
-        token = _access_token()
-        status, body, err, rc = _post(url, token, payload=payload)
-        if status in (401, 403):
-            raise AuthenticationError("Cursor 认证失效 (HTTP %s)" % status)
-        if status == 200:
-            try:
-                return json.loads(body)
-            except Exception:
-                pass
+        # Re-read candidate tokens each attempt in case Grok Build / Cursor rotated them.
+        tokens = [token] if token else _candidate_tokens()
+        auth_status = None
+        for tok in tokens:
+            status, body, err, rc = _post(url, tok, payload=payload)
+            if status in (401, 403):
+                auth_status = status
+                continue
+            auth_status = None
+            if status == 200:
+                try:
+                    return json.loads(body)
+                except Exception:
+                    pass
+            break
+        if auth_status is not None:
+            raise AuthenticationError("Grok Build / Cursor 认证失效 (HTTP %s)" % auth_status)
         last_detail = (body[:120] or err[:120] or "curl 退出码 %s" % rc)
         if attempt + 1 < REQUEST_ATTEMPTS:
             time.sleep(RETRY_DELAYS_S[attempt])
