@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  macOS launchd 配置模板：每小时运行一次 autorepair_watchdog.py。
+  使用前请将下列占位路径替换为本机实际路径，并复制到 ~/Library/LaunchAgents/com.claude-usage.autorepair-watchdog.plist：
+    - /ABS/PATH/TO/claude-usage-widget -> 仓库根目录绝对路径
+    - /usr/bin/python3                 -> 可选：替换为虚拟环境或 Homebrew python3 路径
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.claude-usage.autorepair-watchdog</string>
+
+  <key>WorkingDirectory</key>
+  <string>/ABS/PATH/TO/claude-usage-widget</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/python3</string>
+    <string>/ABS/PATH/TO/claude-usage-widget/autorepair_watchdog.py</string>
+  </array>
+
+  <!-- 每小时（3600 秒）检查一次 -->
+  <key>StartInterval</key>
+  <integer>3600</integer>
+
+  <key>RunAtLoad</key>
+  <true/>
+
+  <key>StandardOutPath</key>
+  <string>/ABS/PATH/TO/claude-usage-widget/.autorepair/watchdog.stdout.log</string>
+
+  <key>StandardErrorPath</key>
+  <string>/ABS/PATH/TO/claude-usage-widget/.autorepair/watchdog.stderr.log</string>
+</dict>
+</plist>
