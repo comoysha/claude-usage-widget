@@ -1,0 +1,33 @@
+{
+  "enabled": false,
+  "auto_merge": false,
+  "required_checks": [
+    "tests"
+  ],
+  "max_attempts": 2,
+  "grace_sec": 300,
+  "stale_after_sec": 7200,
+  "notify_cooldown_sec": 86400,
+  "vendor_files": {
+    "claude": [
+      "fetch_usage.py",
+      "README.md"
+    ],
+    "codex": [
+      "fetch_codex_usage.py",
+      "README.md"
+    ],
+    "kimi": [
+      "fetch_kimi_usage.py",
+      "README.md"
+    ],
+    "grok": [
+      "fetch_cursor_usage.py",
+      "README.md"
+    ],
+    "antigravity": [
+      "antigravity_usage.py",
+      "README.md"
+    ]
+  }
+}

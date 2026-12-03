@@ -53,3 +53,6 @@ watchdog_mode.txt
 
 # Vendor visibility toggle (runtime state)
 vendor_state.json
+
+# Autorepair runtime state
+.autorepair/
