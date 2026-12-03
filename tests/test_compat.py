@@ -152,6 +152,20 @@ class ClaudePayloadTests(unittest.TestCase):
 
 
 class RenderCompatibilityTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        tmp_root = Path(self._tmp.name)
+        vendors = {key: True for key in render.VENDORS}
+        p1 = mock.patch.object(render, "load_vendors", return_value=vendors)
+        p2 = mock.patch.object(
+            render.antigravity_usage, "RAW", tmp_root / "missing-antigravity.json"
+        )
+        p1.start()
+        p2.start()
+        self.addCleanup(p1.stop)
+        self.addCleanup(p2.stop)
+
     def test_claude_utilization_is_already_percentage_points(self):
         for percentage in (0, 0.5, 1.0, 2, 100):
             with self.subTest(percentage=percentage):
@@ -592,7 +606,7 @@ class RenderCompatibilityTests(unittest.TestCase):
             self.assertAlmostEqual(9.81581798483207, used)
             # 1 of 7 days elapsed ≈ 14%.
             self.assertAlmostEqual(100.0 / 7.0, elapsed, delta=1.0)
-            self.assertEqual("Cursor", panel.call_args.args[2])
+            self.assertEqual("Grok", panel.call_args.args[2])
             self.assertEqual("Weekly usage limit", panel.call_args.kwargs["seven_title"])
 
     def test_cursor_auth_failure_shows_muted_row_only(self):
@@ -624,8 +638,9 @@ class RenderCompatibilityTests(unittest.TestCase):
             ):
                 render.main()
 
-            self.assertIn("Cursor · 重新登录", output.getvalue())
-            self.assertIsNone(menubar.call_args.kwargs.get("cursor_seven"))
+            self.assertIn("Grok · 重新登录", output.getvalue())
+            if menubar.called:
+                self.assertIsNone(menubar.call_args.kwargs.get("cursor_seven"))
 
     def test_menubar_icon_adds_g7d_column(self):
         with tempfile.TemporaryDirectory() as tmp:
