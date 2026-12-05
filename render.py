@@ -139,7 +139,7 @@ def muted(title, detail):
     print("%s | color=#8E8E93" % title)
     print("---")
     print("%s | color=#8E8E93" % detail)
-    print("立即刷新（强制调接口）| bash=%s/force_refresh.sh param1=user-menu terminal=false refresh=true" % HERE)
+    print("立即刷新（强制调接口）| bash=%s/force_refresh.sh terminal=false refresh=true" % HERE)
 
 
 def codex_windows(data):
@@ -204,17 +204,21 @@ def antigravity_windows(now):
 def antigravity_error():
     try:
         data = json.loads(antigravity_usage.RAW.read_text())
+        if isinstance(data, dict) and data.get("error"):
+            return str(data.get("error", ""))
     except (OSError, ValueError):
-        return ""
-    return str(data.get("error", "")) if isinstance(data, dict) else ""
+        pass
+    return str(antigravity_usage.load_state().get("last_error", ""))
 
 
 def antigravity_updated_at():
     from zoneinfo import ZoneInfo
     try:
         data = json.loads(antigravity_usage.RAW.read_text())
-        value = data.get("fetched_at") if isinstance(data, dict) else None
-        stamp = datetime.fromisoformat(value) if value else datetime.fromtimestamp(
+        if not antigravity_usage.quota_groups(data):
+            return None
+        value = data.get("fetched_at") or data.get("observed_at")
+        stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00")) if value else datetime.fromtimestamp(
             antigravity_usage.RAW.stat().st_mtime, ZoneInfo("Asia/Shanghai"))
         return stamp.astimezone(ZoneInfo("Asia/Shanghai")).strftime("%m-%d %H:%M")
     except (OSError, TypeError, ValueError):
@@ -222,8 +226,8 @@ def antigravity_updated_at():
 
 
 def antigravity_section(groups, error=""):
-    updated = antigravity_updated_at()
-    title = VENDORS["antigravity"] + (f" · 更新于 {updated} 北京时间" if updated else "")
+    state = antigravity_usage.load_state()
+    auth_failed = bool(state.get("auth_failed"))
     rows = []
     for index, (group, windows) in enumerate(groups.items()):
         group_title = group
@@ -239,8 +243,14 @@ def antigravity_section(groups, error=""):
                 rows.append("---")
             rows.append(panel_image_line(image))
     if rows:
+        updated = antigravity_updated_at()
+        title = VENDORS["antigravity"] + (f" · 更新于 {updated} 北京时间" if updated else "")
+        if auth_failed:
+            detail = str(state.get("last_error") or "Antigravity 认证失效，请在终端运行 agy 重新登录")
+            return [f"{title} · 需重新登录", f"--{detail[:100]} | color=#8E8E93", *rows]
         return [title, *rows]
-    lines = [f"{title} · 暂无数据 | color=#8E8E93"]
+    label = "重新登录" if ("认证失效" in str(error) or auth_failed) else "暂无数据"
+    lines = [f"{VENDORS['antigravity']} · {label} | color=#8E8E93"]
     if error:
         lines.append(f"--{str(error)[:100]} | color=#8E8E93")
     return lines
@@ -459,7 +469,7 @@ def main():
     print("--仅记录，不复活 | bash=%s/watchdog_set_mode.sh param1=dry terminal=false refresh=true checked=%s"
           % (HERE, "true" if wd_mode != "apply" else "false"))
     print("---")
-    print("立即刷新 | bash=%s/force_refresh.sh param1=user-menu terminal=false refresh=true" % HERE)
+    print("立即刷新 | bash=%s/force_refresh.sh terminal=false refresh=true" % HERE)
 
 
 if __name__ == "__main__":

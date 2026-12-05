@@ -33,9 +33,8 @@ write_json_atomically "$DIR/codex_last_fetch.json" python3 "$DIR/fetch_codex_usa
 write_json_atomically "$DIR/kimi_last_fetch.json" python3 "$DIR/fetch_kimi_usage.py" 2>/dev/null &
 # Cursor / Grok shared weekly pool via the Cursor desktop access token (read-only).
 write_json_atomically "$DIR/cursor_last_fetch.json" python3 "$DIR/fetch_cursor_usage.py" 2>/dev/null &
-# Antigravity CLI /usage provides the model groups and their quota windows.
-# Antigravity background refresh is paused to avoid triggering an interactive Arc login.
-# The last successful snapshot is rendered; use the explicit menu refresh to query agy.
+# Antigravity CLI /usage (detached headless non-interactive mode; never opens browser).
+write_json_atomically "$DIR/antigravity_last_fetch.json" python3 "$DIR/antigravity_usage.py" 2>/dev/null &
 wait
 # render.py reads last_fetch.json and emits SwiftBar markup (never touches tokens).
 python3 "$DIR/render.py"

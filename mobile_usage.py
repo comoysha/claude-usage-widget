@@ -141,22 +141,33 @@ def summary(now=None):
         rows.append(f"{title}：{' · '.join(items) if items else '暂无数据'}{freshness}")
     if enabled["antigravity"]:
         title = VENDORS["antigravity"]
-        data, age = snapshot(antigravity_usage.RAW, now)
-        updated_value = data.get("fetched_at") if isinstance(data, dict) else None
-        updated_time = parse_time(updated_value) if updated_value else (
-            antigravity_usage.RAW.stat().st_mtime if age is not None else None)
-        updated_label = (datetime.fromtimestamp(updated_time, SHANGHAI).strftime("%Y-%m-%d %H:%M")
-                         if updated_time is not None else None)
-        if updated_label:
-            title += f" · 更新于 {updated_label} 北京时间"
+        data, file_age = snapshot(antigravity_usage.RAW, now)
+        state = antigravity_usage.load_state()
+        auth_failed = bool(state.get("auth_failed"))
         groups = []
         for name, buckets in antigravity_usage.quota_groups(data):
             items = [fmt_window(label, buckets, (window,), now, span)
                      for window, (label, span) in antigravity_usage.WINDOWS.items()]
             if any(items):
                 groups.append(f"{name}：{' · '.join(filter(None, items))}")
-        freshness = "（数据超过15分钟）" if age is not None and age > STALE_SECONDS else ""
-        rows.extend([title + freshness, *groups] if groups else [f"{title}：暂无数据"])
+        if groups:
+            updated_value = (
+                (data.get("fetched_at") or data.get("observed_at"))
+                if isinstance(data, dict) else None
+            )
+            updated_time = parse_time(updated_value) if updated_value else (
+                antigravity_usage.RAW.stat().st_mtime if file_age is not None else None)
+            if updated_time is not None:
+                updated_label = datetime.fromtimestamp(updated_time, SHANGHAI).strftime("%Y-%m-%d %H:%M")
+                title += f" · 更新于 {updated_label} 北京时间"
+                age = max(0.0, now.timestamp() - updated_time)
+            else:
+                age = file_age
+            freshness = "（数据超过15分钟）" if age is not None and age > STALE_SECONDS else ""
+            auth_note = "（需重新登录 agy）" if auth_failed else ""
+            rows.extend([title + freshness + auth_note, *groups])
+        else:
+            rows.append(f"{title}：{'需重新登录 agy' if auth_failed else '暂无数据'}")
     timestamp = now.strftime("%Y-%m-%d %H:%M")
     return "用量 · 北京时间 " + timestamp + "\n" + ("\n".join(rows) if rows else "没有启用的用量来源")
 
