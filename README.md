@@ -32,8 +32,7 @@ SwiftBar 每 5 分钟触发一次 [`plugins/claude-usage.5m.sh`](plugins/claude-
    用量，写入 `kimi_last_fetch.json`；
 4. 跑 [`fetch_cursor_usage.py`](fetch_cursor_usage.py) 用 Cursor 桌面端 accessToken
    抓 Weekly usage limit，写入 `cursor_last_fetch.json`；
-5. 若已启用 Google Antigravity，跑 [`antigravity_usage.py`](antigravity_usage.py)，调用官方 CLI
-   的 [`/usage` 命令](https://antigravity.google/docs/cli/headless/)，将各模型组的额度写入 `antigravity_last_fetch.json`；
+5. 自动刷新暂停 Google Antigravity CLI，避免后台 CLI 触发 Arc 登录；保留 `antigravity_last_fetch.json` 中最后成功的真实额度。用户点击 SwiftBar「立即刷新」才会主动运行 [`antigravity_usage.py`](antigravity_usage.py) 查询官方 [`/usage`](https://antigravity.google/docs/cli/headless/)。成功快照包含北京时间的 `fetched_at`，旧快照则以文件修改时间显示；CLI 失败会写入 stderr 并以非零退出，不替换最后成功的快照。
 6. 跑 [`render.py`](render.py)，将启用的用量数据生成同一个 SwiftBar 菜单。
 
 本次结果文件都用同目录临时文件写入，再原子替换到 `last_fetch.json` /

@@ -4,8 +4,10 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from vendor_config import load_vendors
 
@@ -67,21 +69,20 @@ def _run_usage_cli(cli):
 
 def fetch_usage():
     cli = shutil.which("agy") or Path.home() / ".local/bin/agy"
-    last_error = None
-    for _ in range(2):
-        try:
-            payload = _run_usage_cli(cli)
-            if "groups" in payload:
-                return payload
-            last_error = payload
-        except FileNotFoundError:
-            return {"error": "未找到 Antigravity CLI"}
-        except subprocess.TimeoutExpired:
-            last_error = {"error": "Antigravity 用量查询超时"}
-        except (OSError, subprocess.CalledProcessError):
-            last_error = {"error": "Antigravity CLI 无法读取用量"}
-    return last_error or {"error": "Antigravity CLI 暂无额度数据"}
+    try:
+        return _run_usage_cli(cli)
+    except FileNotFoundError:
+        return {"error": "未找到 Antigravity CLI"}
+    except subprocess.TimeoutExpired:
+        return {"error": "Antigravity 用量查询超时"}
+    except (OSError, subprocess.CalledProcessError):
+        return {"error": "Antigravity CLI 无法读取用量"}
 
 
 if __name__ == "__main__" and load_vendors()["antigravity"]:
-    print(json.dumps(fetch_usage(), ensure_ascii=False))
+    payload = fetch_usage()
+    if not quota_groups(payload):
+        print(payload.get("error", "Antigravity CLI 暂无额度数据"), file=sys.stderr)
+        raise SystemExit(1)
+    payload["fetched_at"] = datetime.now(ZoneInfo("Asia/Shanghai")).isoformat()
+    print(json.dumps(payload, ensure_ascii=False))

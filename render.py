@@ -9,6 +9,7 @@ import base64
 import json
 import sys
 import time
+from datetime import datetime
 from io import BytesIO
 from pathlib import Path
 
@@ -138,7 +139,7 @@ def muted(title, detail):
     print("%s | color=#8E8E93" % title)
     print("---")
     print("%s | color=#8E8E93" % detail)
-    print("立即刷新（强制调接口）| bash=%s/force_refresh.sh terminal=false refresh=true" % HERE)
+    print("立即刷新（强制调接口）| bash=%s/force_refresh.sh param1=user-menu terminal=false refresh=true" % HERE)
 
 
 def codex_windows(data):
@@ -208,8 +209,21 @@ def antigravity_error():
     return str(data.get("error", "")) if isinstance(data, dict) else ""
 
 
+def antigravity_updated_at():
+    from zoneinfo import ZoneInfo
+    try:
+        data = json.loads(antigravity_usage.RAW.read_text())
+        value = data.get("fetched_at") if isinstance(data, dict) else None
+        stamp = datetime.fromisoformat(value) if value else datetime.fromtimestamp(
+            antigravity_usage.RAW.stat().st_mtime, ZoneInfo("Asia/Shanghai"))
+        return stamp.astimezone(ZoneInfo("Asia/Shanghai")).strftime("%m-%d %H:%M")
+    except (OSError, TypeError, ValueError):
+        return None
+
+
 def antigravity_section(groups, error=""):
-    title = VENDORS["antigravity"]
+    updated = antigravity_updated_at()
+    title = VENDORS["antigravity"] + (f" · 更新于 {updated} 北京时间" if updated else "")
     rows = []
     for index, (group, windows) in enumerate(groups.items()):
         group_title = group
@@ -445,7 +459,7 @@ def main():
     print("--仅记录，不复活 | bash=%s/watchdog_set_mode.sh param1=dry terminal=false refresh=true checked=%s"
           % (HERE, "true" if wd_mode != "apply" else "false"))
     print("---")
-    print("立即刷新 | bash=%s/force_refresh.sh terminal=false refresh=true" % HERE)
+    print("立即刷新 | bash=%s/force_refresh.sh param1=user-menu terminal=false refresh=true" % HERE)
 
 
 if __name__ == "__main__":

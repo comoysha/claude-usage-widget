@@ -11,6 +11,7 @@
 # When we exit, SwiftBar's refresh=true re-runs the plugin, which renders this fresh data.
 DIR="$HOME/claude-usage-widget"
 LOG="$DIR/force_refresh.log"
+USER_MENU_REFRESH="${1:-}"
 
 write_json_atomically() {
   local target="$1"
@@ -39,8 +40,13 @@ kimi_rc=$?
 write_json_atomically "$DIR/cursor_last_fetch.json" python3 "$DIR/fetch_cursor_usage.py" --force 2>>"$LOG"
 cursor_rc=$?
 # Antigravity CLI /usage (Gemini + Claude/GPT quota groups).
-write_json_atomically "$DIR/antigravity_last_fetch.json" python3 "$DIR/antigravity_usage.py" 2>>"$LOG"
-antigravity_rc=$?
+# Antigravity is restricted to an explicit SwiftBar menu action. Autorepair and
+# other unattended callers may refresh every other provider without invoking agy.
+antigravity_rc=skipped
+if [[ "$USER_MENU_REFRESH" == "user-menu" ]]; then
+  antigravity_rc=0
+  write_json_atomically "$DIR/antigravity_last_fetch.json" python3 "$DIR/antigravity_usage.py" 2>>"$LOG" || antigravity_rc=$?
+fi
 # Heartbeat so a click always leaves a trace (helps diagnose if it ever misbehaves again).
 echo "$(TZ=Asia/Shanghai date '+%F %T') Asia/Shanghai (UTC+8) force_refresh claude_rc=$rc codex_rc=$codex_rc kimi_rc=$kimi_rc cursor_rc=$cursor_rc antigravity_rc=$antigravity_rc bytes=$(wc -c < "$DIR/last_fetch.json" | tr -d ' ')" >> "$LOG"
 # Keep the log from growing without bound.

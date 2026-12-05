@@ -142,6 +142,13 @@ def summary(now=None):
     if enabled["antigravity"]:
         title = VENDORS["antigravity"]
         data, age = snapshot(antigravity_usage.RAW, now)
+        updated_value = data.get("fetched_at") if isinstance(data, dict) else None
+        updated_time = parse_time(updated_value) if updated_value else (
+            antigravity_usage.RAW.stat().st_mtime if age is not None else None)
+        updated_label = (datetime.fromtimestamp(updated_time, SHANGHAI).strftime("%Y-%m-%d %H:%M")
+                         if updated_time is not None else None)
+        if updated_label:
+            title += f" · 更新于 {updated_label} 北京时间"
         groups = []
         for name, buckets in antigravity_usage.quota_groups(data):
             items = [fmt_window(label, buckets, (window,), now, span)
