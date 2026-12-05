@@ -20,17 +20,19 @@ SAME_CYCLE_S = 3600
 TZ = timezone(timedelta(hours=8), "Asia/Shanghai")
 
 
-def _load_state():
+def _load_state(path=None):
+    target = Path(path) if path is not None else STATE
     try:
-        data = json.loads(STATE.read_text())
+        data = json.loads(target.read_text())
         return data if isinstance(data, dict) else {}
     except Exception:
         return {}
 
 
-def _save_state(state):
+def _save_state(state, path=None):
+    target = Path(path) if path is not None else STATE
     try:
-        STATE.write_text(json.dumps(state, indent=2))
+        target.write_text(json.dumps(state, indent=2))
     except OSError:
         pass
 
@@ -43,11 +45,9 @@ def _fmt_time(epoch):
 
 def check(items, *, now=None, dry_run=False, poster=None, state_path=None):
     """items: [{"key", "name", "window", "used", "reset"}]。返回本次是否发出了通知。"""
-    global STATE
-    if state_path is not None:
-        STATE = Path(state_path)
+    target_state = Path(state_path) if state_path is not None else STATE
     now = now or time.time()
-    state = _load_state()
+    state = _load_state(target_state)
     fired = []
     recovered = []
     for it in items:
@@ -64,13 +64,13 @@ def check(items, *, now=None, dry_run=False, poster=None, state_path=None):
         fired.append(it)
     sent = False
     if fired:
-        sent = _send_exhausted(fired, state, now, dry_run, poster)
+        sent = _send_exhausted(fired, state, now, dry_run, poster, target_state)
     if recovered:
-        sent = _send_recovered(recovered, state, dry_run, poster) or sent
+        sent = _send_recovered(recovered, state, dry_run, poster, target_state) or sent
     return sent
 
 
-def _send_exhausted(fired, state, now, dry_run, poster):
+def _send_exhausted(fired, state, now, dry_run, poster, state_path=None):
     lines = []
     for it in fired:
         lines.append("**%s · %s** 已用满 100%%\n重置时间：%s" % (
@@ -86,11 +86,11 @@ def _send_exhausted(fired, state, now, dry_run, poster):
     if ok:
         for it in fired:
             state[it["key"]] = {"reset": it.get("reset") or 0, "notified_at": now}
-        _save_state(state)
+        _save_state(state, state_path)
     return ok
 
 
-def _send_recovered(recovered, state, dry_run, poster):
+def _send_recovered(recovered, state, dry_run, poster, state_path=None):
     lines = ["**%s · %s** 额度已恢复（当前已用 %.0f%%）" % (
         it["name"], it["window"], it["used"]) for it in recovered]
     markdown = "\n\n".join(lines)
@@ -103,5 +103,5 @@ def _send_recovered(recovered, state, dry_run, poster):
     if ok:  # 送达后才清除标记，失败则下一轮重试
         for it in recovered:
             state.pop(it["key"], None)
-        _save_state(state)
+        _save_state(state, state_path)
     return ok

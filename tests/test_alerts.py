@@ -90,6 +90,11 @@ class AlertTests(unittest.TestCase):
         self.run_check([item(100.0), item(100.0, key="Kimi|30", reset=2_000_000)])
         self.assertEqual(len(self.sent), 1)
 
+    def test_state_path_override_does_not_mutate_global_state(self):
+        original = usage_alerts.STATE
+        self.run_check([item(100.0)])
+        self.assertEqual(usage_alerts.STATE, original)
+
 
 if __name__ == "__main__":
     unittest.main()

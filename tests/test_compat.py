@@ -161,10 +161,10 @@ class RenderCompatibilityTests(unittest.TestCase):
         p2 = mock.patch.object(
             render.antigravity_usage, "RAW", tmp_root / "missing-antigravity.json"
         )
-        p1.start()
-        p2.start()
-        self.addCleanup(p1.stop)
-        self.addCleanup(p2.stop)
+        p3 = mock.patch.object(render, "send_usage_alerts")
+        for p in (p1, p2, p3):
+            p.start()
+            self.addCleanup(p.stop)
 
     def test_claude_utilization_is_already_percentage_points(self):
         for percentage in (0, 0.5, 1.0, 2, 100):
