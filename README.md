@@ -216,6 +216,14 @@ python3 window_log.py
 7. **确保 Grok Build 已登录**（Grok 分区优先读 `~/.grok/auth.json` 的 `cursor::session.key`，并兼容桌面端 `cursorAuth/accessToken`）
 8. 使用 Google Antigravity 分区时，安装并登录官方 Antigravity CLI（`agy`）。组件查询额度，不发送模型请求。
 
+### 本地开发测试门禁
+
+```bash
+bash scripts/install_git_hooks.sh
+```
+
+安装后每次 `git push` 前会自动运行 `python3 -m unittest discover -s tests -v`，单测失败将阻止推送；紧急情况可用 `git push --no-verify` 跳过。
+
 ## 文件一览
 
 | 文件 | 作用 |
