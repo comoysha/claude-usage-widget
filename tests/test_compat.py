@@ -161,8 +161,19 @@ class RenderCompatibilityTests(unittest.TestCase):
         p2 = mock.patch.object(
             render.antigravity_usage, "RAW", tmp_root / "missing-antigravity.json"
         )
-        p3 = mock.patch.object(render, "send_usage_alerts")
-        for p in (p1, p2, p3):
+        p3 = mock.patch.object(
+            render.antigravity_usage,
+            "STATE_FILE",
+            tmp_root / ".antigravity_state.json",
+        )
+        p4 = mock.patch.object(
+            render.antigravity_usage,
+            "LOCK_FILE",
+            tmp_root / ".antigravity_fetch.lock",
+        )
+        p5 = mock.patch.object(render, "HERE", tmp_root)
+        p6 = mock.patch.object(render, "send_usage_alerts")
+        for p in (p1, p2, p3, p4, p5, p6):
             p.start()
             self.addCleanup(p.stop)
 
@@ -651,6 +662,26 @@ class RenderCompatibilityTests(unittest.TestCase):
                 )
                 with Image.open(with_g) as image:
                     self.assertEqual((296, 44), image.size)
+
+    def test_compat_isolates_antigravity_state_and_watchdog_mode(self):
+        tmp_root = Path(self._tmp.name)
+        repo_root = Path(render.__file__).resolve().parent
+        self.assertEqual(tmp_root / ".antigravity_state.json", render.antigravity_usage.STATE_FILE)
+        self.assertEqual(tmp_root / ".antigravity_fetch.lock", render.antigravity_usage.LOCK_FILE)
+        self.assertEqual(tmp_root, render.HERE)
+        self.assertNotEqual(repo_root, render.HERE)
+
+        # Even if an auth-failed state is written to the isolated STATE_FILE,
+        # it stays inside tmp_root and does not touch repo_root/.antigravity_state.json.
+        render.antigravity_usage.STATE_FILE.write_text(
+            json.dumps({"auth_failed": True, "last_error": "fake"}),
+            encoding="utf-8",
+        )
+        self.assertTrue(render.antigravity_usage.load_state().get("auth_failed"))
+        self.assertEqual(
+            tmp_root / ".antigravity_state.json",
+            render.antigravity_usage.STATE_FILE,
+        )
 
 
 class CursorFetchTests(unittest.TestCase):
