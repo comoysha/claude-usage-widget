@@ -663,6 +663,30 @@ class RenderCompatibilityTests(unittest.TestCase):
                 with Image.open(with_g) as image:
                     self.assertEqual((296, 44), image.size)
 
+    def test_menubar_icon_splits_antigravity_without_clipping(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(imggen, "HERE", Path(tmp)):
+                legacy_antigravity = imggen.combined_menubar_icon(
+                    (None, None), (None, None), None, show_claude=False,
+                    antigravity_five=(5, 20), antigravity_seven=(2, 30),
+                )
+                with Image.open(legacy_antigravity) as image:
+                    self.assertEqual((148, 44), image.size)
+
+                split_antigravity = imggen.combined_menubar_icon(
+                    (None, None), (None, None), None, show_claude=False,
+                    antigravity_five=(5, 20), antigravity_seven=(2, 30),
+                    antigravity_claude_seven=(100, 50),
+                )
+                with Image.open(split_antigravity) as image:
+                    self.assertEqual(44, image.height)
+                    # Third column "AC7d 100%" expands beyond 74px so the % sign is not clipped.
+                    self.assertGreater(image.width, 222)
+                    # Rightmost column should have non-transparent text pixels inside bounds
+                    # and a clean 2px right margin before the image edge.
+                    alpha = image.getchannel("A")
+                    self.assertEqual(alpha.crop((image.width - 1, 0, image.width, 44)).getbbox(), None)
+
     def test_compat_isolates_antigravity_state_and_watchdog_mode(self):
         tmp_root = Path(self._tmp.name)
         repo_root = Path(render.__file__).resolve().parent

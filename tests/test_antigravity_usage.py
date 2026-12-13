@@ -93,7 +93,7 @@ class AntigravityUsageTests(unittest.TestCase):
         self.assertTrue(state["grok"])
         self.assertTrue(state["antigravity"])
 
-    def test_only_antigravity_shows_both_top_columns_for_the_most_used_groups(self):
+    def test_only_antigravity_splits_gemini_and_claude_groups_in_menubar(self):
         snapshot = {
             "groups": {
                 "Gemini Models": {"5h": {"used_pct": 25, "resets_at": 8600},
@@ -120,10 +120,93 @@ class AntigravityUsageTests(unittest.TestCase):
             used, elapsed = menubar.call_args.kwargs["antigravity_five"]
             self.assertEqual(used, 25)
             self.assertAlmostEqual(elapsed, 55)
-            self.assertEqual(menubar.call_args.kwargs["antigravity_seven"], (75, None))
+            self.assertEqual(menubar.call_args.kwargs["antigravity_seven"], (5, None))
+            self.assertEqual(menubar.call_args.kwargs["antigravity_claude_five"], (10, None))
+            self.assertEqual(menubar.call_args.kwargs["antigravity_claude_seven"], (75, None))
             with Image.open(self.root / "menubar.png") as image:
-                self.assertEqual(image.size, (148, 44))
+                self.assertEqual(image.height, 44)
+                self.assertGreaterEqual(image.width, 296)
             self.assertIn("\nGoogle Antigravity · 更新于 12-05 17:10 北京时间\n", output.getvalue())
+
+    def test_antigravity_exhausted_claude_group_does_not_mask_gemini_quota(self):
+        snapshot = {
+            "groups": {
+                "Gemini Models": {
+                    "5h": {"used_pct": 4.83, "resets_at": 8600},
+                    "weekly": {"used_pct": 1.58, "resets_at": 300000},
+                },
+                "Claude and GPT models": {
+                    "weekly": {"used_pct": 100, "resets_at": 300000},
+                },
+            },
+            "fetched_at": "2026-12-13T15:40:00+08:00",
+        }
+        state = dict.fromkeys(vendor_config.VENDORS, False)
+        state["antigravity"] = True
+        output = io.StringIO()
+        self.raw.write_text(json.dumps(snapshot))
+        with (
+            mock.patch.object(render, "load_vendors", return_value=state),
+            mock.patch.object(render.time, "time", return_value=500),
+            mock.patch.object(render.imggen, "HERE", self.root),
+            mock.patch.object(render, "send_usage_alerts"),
+            mock.patch.object(render.imggen, "combined_menubar_icon",
+                              wraps=render.imggen.combined_menubar_icon) as menubar,
+            redirect_stdout(output),
+        ):
+            render.main()
+            self.assertAlmostEqual(menubar.call_args.kwargs["antigravity_five"][0], 4.83)
+            self.assertAlmostEqual(menubar.call_args.kwargs["antigravity_seven"][0], 1.58)
+            self.assertIsNone(menubar.call_args.kwargs["antigravity_claude_five"])
+            self.assertEqual(menubar.call_args.kwargs["antigravity_claude_seven"][0], 100.0)
+            with Image.open(self.root / "menubar.png") as image:
+                self.assertEqual(image.height, 44)
+                # 3 columns: A5h, A7d, and AC7d (expanded past 3*74=222 so 100% never clips)
+                self.assertGreater(image.width, 222)
+
+    def test_antigravity_only_claude_group_still_renders_menubar_icon(self):
+        snapshot = {
+            "groups": {
+                "Claude and GPT models": {"weekly": {"used_pct": 100}},
+            },
+            "fetched_at": "2026-12-13T15:40:00+08:00",
+        }
+        state = dict.fromkeys(vendor_config.VENDORS, False)
+        state["antigravity"] = True
+        output = io.StringIO()
+        self.raw.write_text(json.dumps(snapshot))
+        with (
+            mock.patch.object(render, "load_vendors", return_value=state),
+            mock.patch.object(render.time, "time", return_value=500),
+            mock.patch.object(render.imggen, "HERE", self.root),
+            mock.patch.object(render, "send_usage_alerts"),
+            mock.patch.object(render.imggen, "combined_menubar_icon",
+                              wraps=render.imggen.combined_menubar_icon) as menubar,
+            redirect_stdout(output),
+        ):
+            render.main()
+            self.assertIsNone(menubar.call_args.kwargs["antigravity_five"])
+            self.assertIsNone(menubar.call_args.kwargs["antigravity_seven"])
+            self.assertIsNone(menubar.call_args.kwargs["antigravity_claude_five"])
+            self.assertEqual(menubar.call_args.kwargs["antigravity_claude_seven"], (100.0, None))
+            self.assertTrue(output.getvalue().startswith(" | image="))
+
+    def test_antigravity_multiple_non_claude_groups_prefer_remaining_quota(self):
+        snapshot = {
+            "groups": {
+                "Gemini Pro": {"5h": {"used_pct": 100}, "weekly": {"used_pct": 100}},
+                "Gemini Flash": {"5h": {"used_pct": 12}, "weekly": {"used_pct": 4}},
+                "Claude and GPT models": {"weekly": {"used_pct": 100}},
+            },
+            "fetched_at": "2026-12-13T15:40:00+08:00",
+        }
+        self.raw.write_text(json.dumps(snapshot))
+        windows = render.antigravity_windows(500)
+        cols = render.antigravity_menubar_columns(windows)
+        self.assertEqual(cols["gemini_5h"], (12.0, None))
+        self.assertEqual(cols["gemini_weekly"], (4.0, None))
+        self.assertEqual(cols["claude_weekly"], (100.0, None))
+        self.assertNotIn("claude_5h", cols)
 
     def test_classify_failure_treats_token_refresh_eof_as_transient_not_auth(self):
         log_text = (

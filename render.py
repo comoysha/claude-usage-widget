@@ -201,6 +201,57 @@ def antigravity_windows(now):
     return groups
 
 
+def _is_claude_gpt_group(name):
+    lower = name.lower()
+    return "claude" in lower or "gpt" in lower
+
+
+def antigravity_menubar_columns(antigravity):
+    """Split Antigravity groups into Gemini (non-Claude/GPT) and Claude/GPT columns.
+
+    Returns a dict with optional keys: 'gemini_5h', 'gemini_weekly',
+    'claude_5h', 'claude_weekly'. When multiple non-Claude/GPT groups exist,
+    prefer one with remaining quota.
+    """
+    non_claude = []
+    claude_groups = []
+    for index, (name, windows) in enumerate(antigravity.items()):
+        if not windows:
+            continue
+        if _is_claude_gpt_group(name):
+            claude_groups.append((index, name, windows))
+        else:
+            non_claude.append((index, name, windows))
+
+    columns = {}
+    if non_claude:
+        def non_claude_rank(item):
+            index, name, windows = item
+            all_open = 0 if all(stats["used"] < 100 for stats in windows.values()) else 1
+            any_open = 0 if any(stats["used"] < 100 for stats in windows.values()) else 1
+            not_gemini = 0 if "gemini" in name.lower() else 1
+            peak_used = max(stats["used"] for stats in windows.values())
+            return (all_open, any_open, not_gemini, peak_used, index)
+
+        _, _, chosen = min(non_claude, key=non_claude_rank)
+        if "5h" in chosen:
+            columns["gemini_5h"] = (chosen["5h"]["used"], chosen["5h"]["time"])
+        if "weekly" in chosen:
+            columns["gemini_weekly"] = (chosen["weekly"]["used"], chosen["weekly"]["time"])
+
+    if claude_groups:
+        for window, key in (("5h", "claude_5h"), ("weekly", "claude_weekly")):
+            most_used = max(
+                (windows[window] for _, _, windows in claude_groups if window in windows),
+                key=lambda stats: stats["used"],
+                default=None,
+            )
+            if most_used is not None:
+                columns[key] = (most_used["used"], most_used["time"])
+
+    return columns
+
+
 def antigravity_error():
     try:
         data = json.loads(antigravity_usage.RAW.read_text())
@@ -334,13 +385,7 @@ def main():
         cursor_seven = window_stats(g_used, g_reset, span_s, now)
 
     antigravity = antigravity_windows(now) if vendors["antigravity"] else {}
-    antigravity_columns = {}
-    for window in antigravity_usage.WINDOWS:
-        # Show the most-used group for this window and its matching elapsed time.
-        most_used = max((group[window] for group in antigravity.values() if window in group),
-                        key=lambda stats: stats["used"], default=None)
-        if most_used is not None:
-            antigravity_columns[window] = (most_used["used"], most_used["time"])
+    antigravity_columns = antigravity_menubar_columns(antigravity)
 
     send_usage_alerts(
         (("Claude", "5 小时", five), ("Claude", "7 天", seven),
@@ -360,8 +405,10 @@ def main():
             kimi_five=(kimi_five["used"], kimi_five["time"]) if kimi_five else None,
             kimi_cycle=(kimi_cycle["used"], kimi_cycle["time"]) if kimi_cycle else None,
             cursor_seven=(cursor_seven["used"], cursor_seven["time"]) if cursor_seven else None,
-            antigravity_five=antigravity_columns.get("5h"),
-            antigravity_seven=antigravity_columns.get("weekly"),
+            antigravity_five=antigravity_columns.get("gemini_5h"),
+            antigravity_seven=antigravity_columns.get("gemini_weekly"),
+            antigravity_claude_five=antigravity_columns.get("claude_5h"),
+            antigravity_claude_seven=antigravity_columns.get("claude_weekly"),
         )
         print(" | image=%s" % b64(mb))
     else:

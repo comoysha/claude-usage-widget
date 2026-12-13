@@ -5,6 +5,7 @@ Drawn at 2x for retina; SwiftBar auto-fits the menubar image to the bar height.
 Colors are semantic on the usage-vs-time pace difference. No tokens involved.
 """
 import glob
+import math
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from PIL import Image, ImageDraw, ImageFont
@@ -117,15 +118,17 @@ def menubar_icon(used, time_pct, output="menubar.png"):
 
 def combined_menubar_icon(claude_five, claude_seven, codex_weekly, show_claude=True,
                           codex_five=None, kimi_five=None, kimi_cycle=None,
-                          cursor_seven=None, antigravity_five=None, antigravity_seven=None):
+                          cursor_seven=None, antigravity_five=None, antigravity_seven=None,
+                          antigravity_claude_five=None, antigravity_claude_seven=None):
     """Compact usage columns; hide Claude columns while Claude is unavailable.
 
     codex_five is optional: Codex only reports a 5-hour window on some plans,
     so its column is dropped rather than shown as "--" when absent. The same
     applies to Kimi's columns: kimi_cycle is the subscription-cycle quota
     (~30 days) shown in the Kimi console as 总使用量. cursor_seven is Cursor /
-    Grok's shared weekly pool (no 5h window) — shown as G7d. Antigravity uses
-    one column per available window: A5h and A7d."""
+    Grok's shared weekly pool (no 5h window) — shown as G7d. Antigravity splits
+    Gemini (A5h / A7d) and Claude & GPT models (AC5h / AC7d) so an exhausted
+    group never hides another group's remaining quota."""
     S = 2
     font = _font(F_CJK, 7 * S, index=CJK_W6)
     rows = [("C5h", claude_five), ("C7d", claude_seven)] if show_claude else []
@@ -143,23 +146,43 @@ def combined_menubar_icon(claude_five, claude_seven, codex_weekly, show_claude=T
         rows.append(("A5h", antigravity_five))
     if antigravity_seven is not None:
         rows.append(("A7d", antigravity_seven))
-    W, H = len(rows) * 37 * S, 22 * S
+    if antigravity_claude_five is not None:
+        rows.append(("AC5h", antigravity_claude_five))
+    if antigravity_claude_seven is not None:
+        rows.append(("AC7d", antigravity_claude_seven))
+
+    tmp = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
+    base_col_w = 37 * S
+    pad_l = 3 * S
+    cols = []
+    for name, stats in rows:
+        used, elapsed = stats
+        elapsed_txt = "--" if elapsed is None else "%d%%" % round(elapsed)
+        used_txt = "--" if used is None else "%d%%" % round(used)
+        top_txt = f"{name} {elapsed_txt}"
+        bot_txt = f"{name} {used_txt}"
+        text_w = max(tmp.textlength(top_txt, font=font), tmp.textlength(bot_txt, font=font))
+        # Preserve standard 37*S column width for legacy columns; expand new
+        # AC5h/AC7d columns when needed (e.g. "AC7d 100%") so they don't clip.
+        col_w = max(base_col_w, math.ceil(pad_l + text_w + S)) if name.startswith("AC") else base_col_w
+        cols.append((top_txt, bot_txt, used, elapsed, col_w))
+
+    W, H = sum(col[4] for col in cols), 22 * S
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     # Dashed separators keep the windows visually distinct without adding
     # much weight to the compact menubar icon.
-    for sep_x in (i * 37 * S for i in range(1, len(rows))):
-        for y in range(2 * S, 22 * S, 5 * S):
-            d.line((sep_x, y, sep_x, min(y + 2 * S, 21 * S)),
-                   fill=MB_NEUTRAL, width=S)
-    for i, (name, stats) in enumerate(rows):
-        used, elapsed = stats
-        x = (3 + i * 37) * S
-        elapsed_txt = "--" if elapsed is None else "%d%%" % round(elapsed)
-        used_txt = "--" if used is None else "%d%%" % round(used)
+    x_pos = 0
+    for idx, (top_txt, bot_txt, used, elapsed, col_w) in enumerate(cols):
+        if idx > 0:
+            for y in range(2 * S, 22 * S, 5 * S):
+                d.line((x_pos, y, x_pos, min(y + 2 * S, 21 * S)),
+                       fill=MB_NEUTRAL, width=S)
+        x = x_pos + pad_l
         col = pace_color(used or 0, elapsed)
-        d.text((x, 8 * S), name + " " + elapsed_txt, font=font, fill=MB_NEUTRAL, anchor="ls")
-        d.text((x, 20 * S), name + " " + used_txt, font=font, fill=col, anchor="ls")
+        d.text((x, 8 * S), top_txt, font=font, fill=MB_NEUTRAL, anchor="ls")
+        d.text((x, 20 * S), bot_txt, font=font, fill=col, anchor="ls")
+        x_pos += col_w
     out = HERE / "menubar.png"
     img.save(out, dpi=DPI)
     return out
