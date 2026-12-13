@@ -34,7 +34,7 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from vendor_config import load_vendors
+from vendor_config import antigravity_enabled, load_vendors
 
 
 HERE = Path(__file__).resolve().parent
@@ -83,6 +83,21 @@ _GENERIC_AUTH_RE = re.compile(
     r"(?:status|http)\s*401\b|" + re.escape(OPEN_BLOCK_MARKER),
     re.IGNORECASE,
 )
+
+
+def is_claude_gpt_group(name):
+    """Return True if an Antigravity quota group belongs to Claude/GPT models."""
+    lower = name.lower()
+    return "claude" in lower or "gpt" in lower
+
+
+def group_matches_vendor(name, vendor_key):
+    """Return True if a quota group belongs to the requested Antigravity vendor."""
+    if vendor_key == "antigravity_gemini":
+        return not is_claude_gpt_group(name)
+    if vendor_key == "antigravity_claude":
+        return is_claude_gpt_group(name)
+    return True
 
 
 def parse_report(report):
@@ -511,7 +526,7 @@ def fetch_usage(*, force=False, now=None):
 
 def main(argv=None):
     args = sys.argv[1:] if argv is None else list(argv)
-    if not load_vendors()["antigravity"]:
+    if not antigravity_enabled(load_vendors()):
         return 0
     force = "--force" in args
     payload, should_emit, exit_code = _fetch_with_meta(force=force)

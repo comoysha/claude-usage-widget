@@ -16,7 +16,7 @@ from pathlib import Path
 import imggen
 import antigravity_usage
 from PIL import Image
-from vendor_config import VENDORS, load_vendors
+from vendor_config import ANTIGRAVITY_VENDORS, VENDORS, load_vendors
 
 HERE = Path(__file__).resolve().parent
 # latest fetch result (usage payload on success, {"error":...} on failure);
@@ -202,11 +202,10 @@ def antigravity_windows(now):
 
 
 def _is_claude_gpt_group(name):
-    lower = name.lower()
-    return "claude" in lower or "gpt" in lower
+    return antigravity_usage.is_claude_gpt_group(name)
 
 
-def antigravity_menubar_columns(antigravity):
+def antigravity_menubar_columns(antigravity, *, show_gemini=True, show_claude=True):
     """Split Antigravity groups into Gemini (non-Claude/GPT) and Claude/GPT columns.
 
     Returns a dict with optional keys: 'gemini_5h', 'gemini_weekly',
@@ -219,8 +218,9 @@ def antigravity_menubar_columns(antigravity):
         if not windows:
             continue
         if _is_claude_gpt_group(name):
-            claude_groups.append((index, name, windows))
-        else:
+            if show_claude:
+                claude_groups.append((index, name, windows))
+        elif show_gemini:
             non_claude.append((index, name, windows))
 
     columns = {}
@@ -276,14 +276,21 @@ def antigravity_updated_at():
         return None
 
 
-def antigravity_section(groups, error=""):
+def antigravity_section(groups, error="", *, vendor_key=None, title=None, image_prefix=None):
     state = antigravity_usage.load_state()
     auth_failed = bool(state.get("auth_failed"))
+    filtered_groups = {
+        group: windows
+        for group, windows in groups.items()
+        if antigravity_usage.group_matches_vendor(group, vendor_key)
+    }
+    section_title = title or VENDORS.get(vendor_key, "Google Antigravity")
+    prefix = image_prefix or (vendor_key or "antigravity")
     rows = []
-    for index, (group, windows) in enumerate(groups.items()):
+    for index, (group, windows) in enumerate(filtered_groups.items()):
         group_title = group
         for window, stats in windows.items():
-            output = f"antigravity_{index}_{window}_panel.png"
+            output = f"{prefix}_{index}_{window}_panel.png"
             if window == "5h":
                 image = imggen.panel(stats, None, group_title, output, single_window="five")
             else:
@@ -295,13 +302,13 @@ def antigravity_section(groups, error=""):
             rows.append(panel_image_line(image))
     if rows:
         updated = antigravity_updated_at()
-        title = VENDORS["antigravity"] + (f" · 更新于 {updated} 北京时间" if updated else "")
+        heading = section_title + (f" · 更新于 {updated} 北京时间" if updated else "")
         if auth_failed:
             detail = str(state.get("last_error") or "Antigravity 认证失效，请在终端运行 agy 重新登录")
-            return [f"{title} · 需重新登录", f"--{detail[:100]} | color=#8E8E93", *rows]
-        return [title, *rows]
+            return [f"{heading} · 需重新登录", f"--{detail[:100]} | color=#8E8E93", *rows]
+        return [heading, *rows]
     label = "重新登录" if ("认证失效" in str(error) or auth_failed) else "暂无数据"
-    lines = [f"{VENDORS['antigravity']} · {label} | color=#8E8E93"]
+    lines = [f"{section_title} · {label} | color=#8E8E93"]
     if error:
         lines.append(f"--{str(error)[:100]} | color=#8E8E93")
     return lines
@@ -384,8 +391,14 @@ def main():
             else SEVEN_S
         cursor_seven = window_stats(g_used, g_reset, span_s, now)
 
-    antigravity = antigravity_windows(now) if vendors["antigravity"] else {}
-    antigravity_columns = antigravity_menubar_columns(antigravity)
+    gemini_enabled = bool(vendors.get("antigravity_gemini", vendors.get("antigravity", False)))
+    claude_ag_enabled = bool(vendors.get("antigravity_claude", vendors.get("antigravity", False)))
+    antigravity = antigravity_windows(now) if (gemini_enabled or claude_ag_enabled) else {}
+    antigravity_columns = antigravity_menubar_columns(
+        antigravity,
+        show_gemini=gemini_enabled,
+        show_claude=claude_ag_enabled,
+    )
 
     send_usage_alerts(
         (("Claude", "5 小时", five), ("Claude", "7 天", seven),
@@ -413,7 +426,15 @@ def main():
         print(" | image=%s" % b64(mb))
     else:
         enabled = [key for key, selected in vendors.items() if selected]
-        title = "Antigravity" if enabled == ["antigravity"] else "用量"
+        antigravity_keys = {"antigravity", *ANTIGRAVITY_VENDORS}
+        if enabled == ["antigravity_gemini"]:
+            title = "Antigravity (Gemini)"
+        elif enabled == ["antigravity_claude"]:
+            title = "Antigravity (Claude / GPT)"
+        elif enabled and set(enabled) <= antigravity_keys:
+            title = "Antigravity"
+        else:
+            title = "用量"
         print(f"{title} | color=#8E8E93")
 
     # 每个供应商一段，段间用 "---" 拼接；取消勾选时段整体消失，不会留空行。
@@ -493,8 +514,18 @@ def main():
         if cursor_err:
             lines.append("--%s | color=#8E8E93" % str(cursor_err)[:100])
         sections.append(lines)
-    if vendors["antigravity"]:
-        sections.append(antigravity_section(antigravity, antigravity_error() if not antigravity else ""))
+    for vendor_key in ANTIGRAVITY_VENDORS:
+        if vendors.get(vendor_key, vendors.get("antigravity", False)):
+            filtered = {
+                group: windows
+                for group, windows in antigravity.items()
+                if antigravity_usage.group_matches_vendor(group, vendor_key)
+            }
+            sections.append(antigravity_section(
+                filtered,
+                antigravity_error() if not filtered else "",
+                vendor_key=vendor_key,
+            ))
     for sec in sections:
         print("---")
         for line in sec:
@@ -503,7 +534,7 @@ def main():
     print("供应商")
     for key, label in VENDORS.items():
         print("--%s | bash=%s/vendor_set.sh param1=%s terminal=false refresh=true checked=%s"
-              % (label, HERE, key, "true" if vendors[key] else "false"))
+              % (label, HERE, key, "true" if vendors.get(key) else "false"))
     print("---")
     try:
         wd_mode = (HERE / "watchdog_mode.txt").read_text().strip()
