@@ -7,7 +7,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import antigravity_usage
-from vendor_config import VENDORS, load_vendors
+from vendor_config import ANTIGRAVITY_VENDORS, VENDORS, load_vendors
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 STALE_SECONDS = 15 * 60
@@ -105,6 +105,37 @@ def fmt_codex(label, item, now):
     return fmt_usage(label, used, reset, now, span_seconds)
 
 
+def _antigravity_rows(vendor_key, data, file_age, state, now):
+    """Build mobile usage rows for one split Antigravity vendor."""
+    title = VENDORS[vendor_key]
+    auth_failed = bool(state.get("auth_failed"))
+    groups = []
+    for name, buckets in antigravity_usage.quota_groups(data):
+        if not antigravity_usage.group_matches_vendor(name, vendor_key):
+            continue
+        items = [fmt_window(label, buckets, (window,), now, span)
+                 for window, (label, span) in antigravity_usage.WINDOWS.items()]
+        if any(items):
+            groups.append(f"{name}：{' · '.join(filter(None, items))}")
+    if groups:
+        updated_value = (
+            (data.get("fetched_at") or data.get("observed_at"))
+            if isinstance(data, dict) else None
+        )
+        updated_time = parse_time(updated_value) if updated_value else (
+            antigravity_usage.RAW.stat().st_mtime if file_age is not None else None)
+        if updated_time is not None:
+            updated_label = datetime.fromtimestamp(updated_time, SHANGHAI).strftime("%Y-%m-%d %H:%M")
+            title += f" · 更新于 {updated_label} 北京时间"
+            age = max(0.0, now.timestamp() - updated_time)
+        else:
+            age = file_age
+        freshness = "（数据超过15分钟）" if age is not None and age > STALE_SECONDS else ""
+        auth_note = "（需重新登录 agy）" if auth_failed else ""
+        return [title + freshness + auth_note, *groups]
+    return [f"{title}：{'需重新登录 agy' if auth_failed else '暂无数据'}"]
+
+
 def summary(now=None):
     now = now or datetime.now(SHANGHAI)
     enabled = load_vendors()
@@ -139,35 +170,12 @@ def summary(now=None):
         items = [item for item in items if item]
         freshness = "（数据超过15分钟）" if age is not None and age > STALE_SECONDS else ""
         rows.append(f"{title}：{' · '.join(items) if items else '暂无数据'}{freshness}")
-    if enabled["antigravity"]:
-        title = VENDORS["antigravity"]
+    enabled_ag = [key for key in ANTIGRAVITY_VENDORS if enabled.get(key)]
+    if enabled_ag:
         data, file_age = snapshot(antigravity_usage.RAW, now)
         state = antigravity_usage.load_state()
-        auth_failed = bool(state.get("auth_failed"))
-        groups = []
-        for name, buckets in antigravity_usage.quota_groups(data):
-            items = [fmt_window(label, buckets, (window,), now, span)
-                     for window, (label, span) in antigravity_usage.WINDOWS.items()]
-            if any(items):
-                groups.append(f"{name}：{' · '.join(filter(None, items))}")
-        if groups:
-            updated_value = (
-                (data.get("fetched_at") or data.get("observed_at"))
-                if isinstance(data, dict) else None
-            )
-            updated_time = parse_time(updated_value) if updated_value else (
-                antigravity_usage.RAW.stat().st_mtime if file_age is not None else None)
-            if updated_time is not None:
-                updated_label = datetime.fromtimestamp(updated_time, SHANGHAI).strftime("%Y-%m-%d %H:%M")
-                title += f" · 更新于 {updated_label} 北京时间"
-                age = max(0.0, now.timestamp() - updated_time)
-            else:
-                age = file_age
-            freshness = "（数据超过15分钟）" if age is not None and age > STALE_SECONDS else ""
-            auth_note = "（需重新登录 agy）" if auth_failed else ""
-            rows.extend([title + freshness + auth_note, *groups])
-        else:
-            rows.append(f"{title}：{'需重新登录 agy' if auth_failed else '暂无数据'}")
+        for vendor_key in enabled_ag:
+            rows.extend(_antigravity_rows(vendor_key, data, file_age, state, now))
     timestamp = now.strftime("%Y-%m-%d %H:%M")
     return "用量 · 北京时间 " + timestamp + "\n" + ("\n".join(rows) if rows else "没有启用的用量来源")
 

@@ -13,7 +13,7 @@ SwiftBar 对过高菜单图片重采样，Claude 的两个窗口分别使用一�
 Codex 显示 5 小时（视套餐）与 7 天窗口；Kimi 显示 5 小时窗口与订阅周期窗口
 （约 30 天，即 Kimi 控制台的「总使用量」，重置时间跟随下次续费时间）；
 Cursor 显示与 Grok Bot / Grok apps 共用的 **Weekly usage limit**（仅 `G7d`，无 5 小时窗口）。
-Google Antigravity 的顶部将非 Claude/GPT 组（优先展示仍有剩余额度的 Gemini 模型组，列为 `A5h`、`A7d`）与 `Claude and GPT models`（列为 `AC5h`、`AC7d`，按实际可用窗口渲染）拆开展示，避免两组用量互相遮挡。下拉菜单按模型组展开各窗口的进度图。可以在菜单的「供应商」中勾选或隐藏。
+Google Antigravity 的顶部将非 Claude/GPT 组（优先展示仍有剩余额度的 Gemini 模型组，列为 `A5h`、`A7d`）与 `Claude and GPT models`（列为 `AC5h`、`AC7d`，按实际可用窗口渲染）拆开展示，避免两组用量互相遮挡。供应商维度也拆分为 **Google Antigravity (Gemini)** 与 **Google Antigravity (Claude / GPT)**，下拉菜单与移动端摘要均各自独立展示并在菜单的「供应商」中分别勾选或隐藏。
 各侧独立降级：任一侧抓取失败、登录失效或接口返回空用量时，仅该分区显示
 “重新登录/无数据”，其余分区仍正常刷新和展示。
 每张进度图会在 SwiftBar 输出里显式携带 Retina 点尺寸，并保持为单窗口高度，避免
@@ -32,7 +32,7 @@ SwiftBar 每 5 分钟触发一次 [`plugins/claude-usage.5m.sh`](plugins/claude-
    用量，写入 `kimi_last_fetch.json`；
 4. 跑 [`fetch_cursor_usage.py`](fetch_cursor_usage.py) 用 Cursor 桌面端 accessToken
    抓 Weekly usage limit，写入 `cursor_last_fetch.json`；
-5. 若已启用 Google Antigravity，跑 [`antigravity_usage.py`](antigravity_usage.py) 以无控制终端、禁拉起浏览器的 headless 模式调用官方 [`agy --print /usage`](https://antigravity.google/docs/cli/headless/)，将各模型组的额度及北京时间 `fetched_at` / `observed_at` 写入 `antigravity_last_fetch.json`。内置跨进程单飞锁、4 分钟缓存、短时网络波动（EOF/超时/429/5xx）有界退避重试与持续异常冷却，且遇异常或凭据失效绝不自动拉起 Arc 浏览器、也不覆盖最后成功的真实快照；仅当明确凭据失效（如 `invalid_grant` / 未登录）时停止重试并在菜单与移动端提示在终端运行 `agy` 登录。点击「立即刷新」会带 `--force` 跳过缓存与冷却立即重探。
+5. 若已启用任一 Google Antigravity 供应商（Gemini 或 Claude / GPT），跑 [`antigravity_usage.py`](antigravity_usage.py) 以无控制终端、禁拉起浏览器的 headless 模式调用官方 [`agy --print /usage`](https://antigravity.google/docs/cli/headless/)，单次抓取各模型组的额度及北京时间 `fetched_at` / `observed_at` 写入 `antigravity_last_fetch.json` 供两个分区共用。内置跨进程单飞锁、4 分钟缓存、短时网络波动（EOF/超时/429/5xx）有界退避重试与持续异常冷却，且遇异常或凭据失效绝不自动拉起 Arc 浏览器、也不覆盖最后成功的真实快照；仅当明确凭据失效（如 `invalid_grant` / 未登录）时停止重试并在菜单与移动端提示在终端运行 `agy` 登录。点击「立即刷新」会带 `--force` 跳过缓存与冷却立即重探。
 6. 跑 [`render.py`](render.py)，将启用的用量数据生成同一个 SwiftBar 菜单。
 
 本次结果文件都用同目录临时文件写入，再原子替换到 `last_fetch.json` /

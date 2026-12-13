@@ -707,6 +707,27 @@ class RenderCompatibilityTests(unittest.TestCase):
             render.antigravity_usage.STATE_FILE,
         )
 
+    def test_autorepair_health_maps_split_antigravity_vendors(self):
+        from autorepair import health
+
+        tmp_root = Path(self._tmp.name)
+        vendor_state = tmp_root / "vendor_state.json"
+        vendor_state.write_text(
+            json.dumps({
+                "claude": False,
+                "codex": False,
+                "kimi": False,
+                "grok": False,
+                "antigravity_gemini": False,
+                "antigravity_claude": True,
+            }),
+            encoding="utf-8",
+        )
+        mapped = health._load_enabled_vendors(tmp_root)
+        self.assertTrue(mapped["antigravity"])
+        self.assertFalse(mapped["antigravity_gemini"])
+        self.assertTrue(mapped["antigravity_claude"])
+
 
 class CursorFetchTests(unittest.TestCase):
     def test_normalize_maps_weekly_percent_and_ms_reset(self):

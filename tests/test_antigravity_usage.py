@@ -91,7 +91,29 @@ class AntigravityUsageTests(unittest.TestCase):
         state = vendor_config.load_vendors(path)
         self.assertFalse(state["claude"])
         self.assertTrue(state["grok"])
-        self.assertTrue(state["antigravity"])
+        self.assertTrue(state["antigravity_gemini"])
+        self.assertTrue(state["antigravity_claude"])
+        self.assertNotIn("antigravity", state)
+
+    def test_legacy_antigravity_vendor_flag_migrates_to_split_vendors(self):
+        path = self.root / "vendor_state.json"
+        path.write_text('{"claude": true, "antigravity": false}')
+        state = vendor_config.load_vendors(path)
+        self.assertTrue(state["claude"])
+        self.assertFalse(state["antigravity_gemini"])
+        self.assertFalse(state["antigravity_claude"])
+
+        # Explicit split keys override the legacy antigravity key independently.
+        path.write_text('{"antigravity": false, "antigravity_gemini": true}')
+        override = vendor_config.load_vendors(path)
+        self.assertTrue(override["antigravity_gemini"])
+        self.assertFalse(override["antigravity_claude"])
+
+        # Independent toggle preserves the sibling split key.
+        path.write_text('{"antigravity_gemini": false, "antigravity_claude": true}')
+        independent = vendor_config.load_vendors(path)
+        self.assertFalse(independent["antigravity_gemini"])
+        self.assertTrue(independent["antigravity_claude"])
 
     def test_only_antigravity_splits_gemini_and_claude_groups_in_menubar(self):
         snapshot = {
@@ -104,7 +126,8 @@ class AntigravityUsageTests(unittest.TestCase):
             "fetched_at": "2026-12-05T17:10:00+08:00",
         }
         state = dict.fromkeys(vendor_config.VENDORS, False)
-        state["antigravity"] = True
+        state["antigravity_gemini"] = True
+        state["antigravity_claude"] = True
         output = io.StringIO()
         self.raw.write_text(json.dumps(snapshot))
         with (
@@ -126,7 +149,142 @@ class AntigravityUsageTests(unittest.TestCase):
             with Image.open(self.root / "menubar.png") as image:
                 self.assertEqual(image.height, 44)
                 self.assertGreaterEqual(image.width, 296)
-            self.assertIn("\nGoogle Antigravity · 更新于 12-05 17:10 北京时间\n", output.getvalue())
+            rendered = output.getvalue()
+            self.assertIn("\nGoogle Antigravity (Gemini) · 更新于 12-05 17:10 北京时间\n", rendered)
+            self.assertIn("\nGoogle Antigravity (Claude / GPT) · 更新于 12-05 17:10 北京时间\n", rendered)
+            self.assertTrue((self.root / "antigravity_gemini_0_5h_panel.png").is_file())
+            self.assertTrue((self.root / "antigravity_gemini_0_weekly_panel.png").is_file())
+            self.assertTrue((self.root / "antigravity_claude_0_5h_panel.png").is_file())
+            self.assertTrue((self.root / "antigravity_claude_0_weekly_panel.png").is_file())
+
+    def test_split_antigravity_vendors_toggle_independently_in_render(self):
+        snapshot = {
+            "groups": {
+                "Gemini Models": {"5h": {"used_pct": 25, "resets_at": 8600}},
+                "Claude and GPT models": {"weekly": {"used_pct": 75}},
+            },
+            "fetched_at": "2026-12-05T17:10:00+08:00",
+        }
+        self.raw.write_text(json.dumps(snapshot))
+
+        # Only Gemini enabled
+        gemini_only = dict.fromkeys(vendor_config.VENDORS, False)
+        gemini_only["antigravity_gemini"] = True
+        out_gemini = io.StringIO()
+        with (
+            mock.patch.object(render, "load_vendors", return_value=gemini_only),
+            mock.patch.object(render.time, "time", return_value=500),
+            mock.patch.object(render.imggen, "HERE", self.root),
+            mock.patch.object(render, "send_usage_alerts"),
+            mock.patch.object(render.imggen, "combined_menubar_icon",
+                              wraps=render.imggen.combined_menubar_icon) as menubar,
+            redirect_stdout(out_gemini),
+        ):
+            render.main()
+        self.assertIsNotNone(menubar.call_args.kwargs["antigravity_five"])
+        self.assertIsNone(menubar.call_args.kwargs["antigravity_claude_five"])
+        self.assertIsNone(menubar.call_args.kwargs["antigravity_claude_seven"])
+        gemini_sections, gemini_menu = out_gemini.getvalue().split("\n---\n供应商\n", 1)
+        self.assertIn("Google Antigravity (Gemini) · 更新于", gemini_sections)
+        self.assertNotIn("Google Antigravity (Claude / GPT)", gemini_sections)
+        self.assertIn("param1=antigravity_gemini terminal=false refresh=true checked=true", gemini_menu)
+        self.assertIn("param1=antigravity_claude terminal=false refresh=true checked=false", gemini_menu)
+        self.assertTrue((self.root / "antigravity_gemini_0_5h_panel.png").is_file())
+        self.assertFalse((self.root / "antigravity_claude_0_weekly_panel.png").exists())
+
+        # Only Claude/GPT enabled
+        claude_only = dict.fromkeys(vendor_config.VENDORS, False)
+        claude_only["antigravity_claude"] = True
+        out_claude = io.StringIO()
+        with (
+            mock.patch.object(render, "load_vendors", return_value=claude_only),
+            mock.patch.object(render.time, "time", return_value=500),
+            mock.patch.object(render.imggen, "HERE", self.root),
+            mock.patch.object(render, "send_usage_alerts"),
+            mock.patch.object(render.imggen, "combined_menubar_icon",
+                              wraps=render.imggen.combined_menubar_icon) as menubar,
+            redirect_stdout(out_claude),
+        ):
+            render.main()
+        self.assertIsNone(menubar.call_args.kwargs["antigravity_five"])
+        self.assertIsNone(menubar.call_args.kwargs["antigravity_seven"])
+        self.assertEqual(menubar.call_args.kwargs["antigravity_claude_seven"], (75.0, None))
+        claude_sections, claude_menu = out_claude.getvalue().split("\n---\n供应商\n", 1)
+        self.assertIn("Google Antigravity (Claude / GPT) · 更新于", claude_sections)
+        self.assertNotIn("Google Antigravity (Gemini)", claude_sections)
+        self.assertIn("param1=antigravity_gemini terminal=false refresh=true checked=false", claude_menu)
+        self.assertIn("param1=antigravity_claude terminal=false refresh=true checked=true", claude_menu)
+        self.assertTrue((self.root / "antigravity_claude_0_weekly_panel.png").is_file())
+
+    def test_split_antigravity_empty_states_and_section_filtering(self):
+        snapshot = {
+            "groups": {
+                "Gemini Models": {"5h": {"used_pct": 12}},
+                "Claude and GPT models": {"weekly": {"used_pct": 90}},
+            },
+            "fetched_at": "2026-12-05T17:10:00+08:00",
+        }
+        self.raw.write_text(json.dumps(snapshot))
+        windows = render.antigravity_windows(500)
+        with mock.patch.object(render.imggen, "HERE", self.root):
+            gemini_rows = render.antigravity_section(windows, vendor_key="antigravity_gemini")
+            claude_rows = render.antigravity_section(windows, vendor_key="antigravity_claude")
+        self.assertEqual(len(gemini_rows), 2)
+        self.assertTrue(gemini_rows[0].startswith("Google Antigravity (Gemini) · 更新于"))
+        self.assertEqual(len(claude_rows), 2)
+        self.assertTrue(claude_rows[0].startswith("Google Antigravity (Claude / GPT) · 更新于"))
+
+        # When only Gemini data exists, Claude/GPT section degrades independently to 暂无数据.
+        self.raw.write_text(json.dumps({
+            "groups": {"Gemini Models": {"5h": {"used_pct": 12}}},
+            "fetched_at": "2026-12-05T17:10:00+08:00",
+        }))
+        both = dict.fromkeys(vendor_config.VENDORS, False)
+        both["antigravity_gemini"] = True
+        both["antigravity_claude"] = True
+        out = io.StringIO()
+        with (
+            mock.patch.object(render, "load_vendors", return_value=both),
+            mock.patch.object(render.time, "time", return_value=500),
+            mock.patch.object(render.imggen, "HERE", self.root),
+            mock.patch.object(render, "send_usage_alerts"),
+            redirect_stdout(out),
+        ):
+            render.main()
+        self.assertIn("Google Antigravity (Gemini) · 更新于", out.getvalue())
+        self.assertIn("Google Antigravity (Claude / GPT) · 暂无数据", out.getvalue())
+
+        # When only one split vendor is enabled and has no data, top bar reflects it.
+        self.raw.unlink()
+        only_claude = dict.fromkeys(vendor_config.VENDORS, False)
+        only_claude["antigravity_claude"] = True
+        out_muted = io.StringIO()
+        with (
+            mock.patch.object(render, "load_vendors", return_value=only_claude),
+            mock.patch.object(render.imggen, "HERE", self.root),
+            mock.patch.object(render, "send_usage_alerts"),
+            redirect_stdout(out_muted),
+        ):
+            render.main()
+        self.assertTrue(out_muted.getvalue().startswith("Antigravity (Claude / GPT) | color=#8E8E93"))
+
+    def test_antigravity_usage_main_runs_if_either_split_vendor_enabled(self):
+        only_claude = dict.fromkeys(vendor_config.VENDORS, False)
+        only_claude["antigravity_claude"] = True
+        with (
+            mock.patch.object(antigravity_usage, "load_vendors", return_value=only_claude),
+            mock.patch.object(antigravity_usage, "_fetch_with_meta", return_value=({}, False, 0)) as fetch_mock,
+        ):
+            self.assertEqual(antigravity_usage.main([]), 0)
+            fetch_mock.assert_called_once()
+
+        all_off = dict.fromkeys(vendor_config.VENDORS, False)
+        with (
+            mock.patch.object(antigravity_usage, "load_vendors", return_value=all_off),
+            mock.patch.object(antigravity_usage, "_fetch_with_meta") as fetch_mock,
+        ):
+            self.assertEqual(antigravity_usage.main([]), 0)
+            fetch_mock.assert_not_called()
 
     def test_antigravity_exhausted_claude_group_does_not_mask_gemini_quota(self):
         snapshot = {
@@ -142,7 +300,8 @@ class AntigravityUsageTests(unittest.TestCase):
             "fetched_at": "2026-12-13T15:40:00+08:00",
         }
         state = dict.fromkeys(vendor_config.VENDORS, False)
-        state["antigravity"] = True
+        state["antigravity_gemini"] = True
+        state["antigravity_claude"] = True
         output = io.StringIO()
         self.raw.write_text(json.dumps(snapshot))
         with (
@@ -172,7 +331,7 @@ class AntigravityUsageTests(unittest.TestCase):
             "fetched_at": "2026-12-13T15:40:00+08:00",
         }
         state = dict.fromkeys(vendor_config.VENDORS, False)
-        state["antigravity"] = True
+        state["antigravity_claude"] = True
         output = io.StringIO()
         self.raw.write_text(json.dumps(snapshot))
         with (

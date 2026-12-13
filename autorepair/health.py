@@ -216,7 +216,9 @@ def _load_enabled_vendors(repo_root: Path) -> Dict[str, bool]:
         sys.path.insert(0, str(repo_root))
     import vendor_config  # noqa: PLC0415
 
-    return vendor_config.load_vendors(repo_root / "vendor_state.json")
+    vendors = vendor_config.load_vendors(repo_root / "vendor_state.json")
+    vendors["antigravity"] = vendor_config.antigravity_enabled(vendors)
+    return vendors
 
 
 def run_health_check(
