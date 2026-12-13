@@ -162,9 +162,9 @@ def combined_menubar_icon(claude_five, claude_seven, codex_weekly, show_claude=T
         top_txt = f"{name} {elapsed_txt}"
         bot_txt = f"{name} {used_txt}"
         text_w = max(tmp.textlength(top_txt, font=font), tmp.textlength(bot_txt, font=font))
-        # Preserve standard 37*S column width unless a wider label/percentage
-        # (e.g. AC7d 100%) needs extra room to avoid clipping or hitting separators.
-        col_w = max(base_col_w, math.ceil(pad_l + text_w + S))
+        # Preserve standard 37*S column width for legacy columns; expand new
+        # AC5h/AC7d columns when needed (e.g. "AC7d 100%") so they don't clip.
+        col_w = max(base_col_w, math.ceil(pad_l + text_w + S)) if name.startswith("AC") else base_col_w
         cols.append((top_txt, bot_txt, used, elapsed, col_w))
 
     W, H = sum(col[4] for col in cols), 22 * S
