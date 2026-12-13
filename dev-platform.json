@@ -1,0 +1,6 @@
+{
+  "base_branch": "main",
+  "merge": {
+    "checks": "python3 -m unittest discover -s tests -v"
+  }
+}
