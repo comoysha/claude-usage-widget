@@ -2,5 +2,16 @@
   "base_branch": "main",
   "merge": {
     "checks": "python3 -m unittest discover -s tests -v"
+  },
+  "release": {
+    "packages": {
+      "ios": {
+        "hub_id": "usage-widget",
+        "paths": "^ios/",
+        "settings": [
+          "CURRENT_PROJECT_VERSION={commit_count}"
+        ]
+      }
+    }
   }
 }
