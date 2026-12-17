@@ -47,6 +47,7 @@ targets:
         CFBundleDisplayName: "AI 用量"
         CFBundleShortVersionString: "0.1.0"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        UWBuildCommit: "$(UW_BUILD_COMMIT)"
         UILaunchScreen:
           UIColorName: ""
         UIApplicationSceneManifest:
@@ -58,6 +59,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.xiayue.usagewidget
         CURRENT_PROJECT_VERSION: 1
+        UW_BUILD_COMMIT: dev
         TARGETED_DEVICE_FAMILY: "1"
         SUPPORTS_MACCATALYST: NO
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO

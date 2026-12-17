@@ -2,5 +2,117 @@
   "base_branch": "main",
   "merge": {
     "checks": "python3 -m unittest discover -s tests -v"
+  },
+  "release": {
+    "packages": {
+      "ios": {
+        "hub_id": "usage-widget",
+        "paths": "^ios/",
+        "settings": [
+          "CURRENT_PROJECT_VERSION={commit_count}"
+        ],
+        "remote_recipe": "production-ipa",
+        "bundle_id": "com.xiayue.usagewidget",
+        "remote_settings": [],
+        "remote_inspect": [
+          "python3",
+          "ios/scripts/inspect_release_ipa.py",
+          "{artifact}",
+          "--context",
+          "{context}"
+        ]
+      }
+    }
+  },
+  "remote_build": {
+    "recipes": {
+      "production-ipa": {
+        "version": 1,
+        "cache_mode": "shared",
+        "parameters": [
+          "build_number"
+        ],
+        "steps": [
+          {
+            "argv": [
+              "xcodegen",
+              "generate"
+            ],
+            "cwd": "ios"
+          },
+          {
+            "argv": [
+              "xcodebuild",
+              "-project",
+              "ios/UsageWidget.xcodeproj",
+              "-scheme",
+              "UsageWidgetApp",
+              "-configuration",
+              "Release",
+              "-destination",
+              "generic/platform=iOS",
+              "-derivedDataPath",
+              "{cache}/DerivedData",
+              "-archivePath",
+              "{output}/UsageWidgetApp.xcarchive",
+              "-jobs",
+              "{build_jobs}",
+              "-allowProvisioningUpdates",
+              "DEVELOPMENT_TEAM=CYVBAW2826",
+              "CURRENT_PROJECT_VERSION={build_number}",
+              "UW_BUILD_COMMIT={source_commit}",
+              "archive"
+            ],
+            "cwd": "."
+          },
+          {
+            "argv": [
+              "xcodebuild",
+              "-exportArchive",
+              "-archivePath",
+              "{output}/UsageWidgetApp.xcarchive",
+              "-exportPath",
+              "{output}/export",
+              "-exportOptionsPlist",
+              "ios/ExportOptions-Release.plist",
+              "-allowProvisioningUpdates"
+            ],
+            "cwd": "."
+          }
+        ],
+        "artifacts": [
+          {
+            "name": "ipa",
+            "kind": "ipa",
+            "path": ".remote-build/export/UsageWidgetApp.ipa"
+          }
+        ],
+        "toolchain": [
+          {
+            "name": "xcodegen",
+            "argv": [
+              "xcodegen",
+              "--version"
+            ]
+          },
+          {
+            "name": "xcode",
+            "argv": [
+              "xcodebuild",
+              "-version"
+            ]
+          },
+          {
+            "name": "python",
+            "argv": [
+              "python3",
+              "--version"
+            ]
+          }
+        ],
+        "timeout_seconds": 1800,
+        "disk_required_bytes": 2147483648
+      }
+    }
   }
 }
