@@ -59,3 +59,9 @@ vendor_state.json
 
 # Autorepair runtime state
 .autorepair/
+
+# iOS / Xcode generated artifacts (ios/project.yml is the source of truth)
+ios/*.xcodeproj/
+ios/DerivedData/
+ios/build/
+**/xcuserdata/

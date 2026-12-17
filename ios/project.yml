@@ -1,0 +1,110 @@
+name: UsageWidget
+options:
+  bundleIdPrefix: com.xiayue
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+
+configs:
+  Debug: debug
+  Release: release
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    DEVELOPMENT_TEAM: "CYVBAW2826"
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+
+schemes:
+  UsageWidgetApp:
+    build:
+      targets:
+        UsageWidgetApp: all
+        UsageWidgetExtension: all
+    test:
+      targets:
+        - UsageWidgetTests
+    archive:
+      config: Release
+
+targets:
+  UsageWidgetApp:
+    type: application
+    platform: iOS
+    sources:
+      - path: UsageWidgetApp
+        excludes:
+          - Resources/UsageWidgetApp.entitlements
+      - path: Shared
+    dependencies:
+      - target: UsageWidgetExtension
+        embed: true
+    info:
+      path: UsageWidgetApp/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: "AI 用量"
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        UILaunchScreen:
+          UIColorName: ""
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIRequiresFullScreen: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.xiayue.usagewidget
+        CURRENT_PROJECT_VERSION: 1
+        TARGETED_DEVICE_FAMILY: "1"
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        CODE_SIGN_ENTITLEMENTS: UsageWidgetApp/Resources/UsageWidgetApp.entitlements
+
+  UsageWidgetExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: UsageWidgetExtension
+        excludes:
+          - Resources/UsageWidgetExtension.entitlements
+      - path: Shared
+    info:
+      path: UsageWidgetExtension/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: "AI 用量小组件"
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.xiayue.usagewidget.extension
+        CURRENT_PROJECT_VERSION: 1
+        TARGETED_DEVICE_FAMILY: "1"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        CODE_SIGN_ENTITLEMENTS: UsageWidgetExtension/Resources/UsageWidgetExtension.entitlements
+
+  UsageWidgetTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: UsageWidgetTests
+    dependencies:
+      - target: UsageWidgetApp
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.xiayue.usagewidget.tests
+        GENERATE_INFOPLIST_FILE: YES
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/UsageWidgetApp.app/UsageWidgetApp"
+        CODE_SIGN_IDENTITY: ""
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGNING_ALLOWED: NO
+        "CODE_SIGN_IDENTITY[sdk=iphoneos*]": "Apple Development"
+        "CODE_SIGNING_REQUIRED[sdk=iphoneos*]": YES
+        "CODE_SIGNING_ALLOWED[sdk=iphoneos*]": YES
+        "CODE_SIGN_STYLE[sdk=iphoneos*]": Automatic
