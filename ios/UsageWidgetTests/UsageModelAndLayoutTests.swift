@@ -371,6 +371,116 @@ final class UsageModelAndLayoutTests: XCTestCase {
         XCTAssertEqual(store.cachedSnapshot?.items.count, snapshot.items.count)
     }
 
+    // MARK: - 6. Widget Configuration Target Resolution & Offline/Empty Cache Fallback
+
+    func testWidgetConfigurationTargetResolutionFollowAppVsCustom() {
+        let store = UsageStore(userDefaults: testDefaults)
+        XCTAssertTrue(store.setSelected(["claude_5h", "codex_5h", "kimi_30d"]))
+
+        // Follow App mode ignores custom IDs and mirrors store selection.
+        let followIDs = WidgetEntryResolver.resolveTargetIDs(
+            mode: .followApp,
+            customSlotIDs: ["grok_7d"],
+            store: store
+        )
+        XCTAssertEqual(followIDs, ["claude_5h", "codex_5h", "kimi_30d"])
+
+        // Custom mode overrides with deduplicated valid custom IDs in specified order.
+        let customIDs = WidgetEntryResolver.resolveTargetIDs(
+            mode: .custom,
+            customSlotIDs: ["codex_5h", "invalid_id", "ag_claude_7d", "codex_5h"],
+            store: store
+        )
+        XCTAssertEqual(customIDs, ["codex_5h", "ag_claude_7d"])
+
+        // Custom mode with empty or all-invalid IDs gracefully falls back to store selection.
+        XCTAssertEqual(
+            WidgetEntryResolver.resolveTargetIDs(mode: .custom, customSlotIDs: [], store: store),
+            ["claude_5h", "codex_5h", "kimi_30d"]
+        )
+        XCTAssertEqual(
+            WidgetEntryResolver.resolveTargetIDs(mode: .custom, customSlotIDs: ["bad_slot"], store: store),
+            ["claude_5h", "codex_5h", "kimi_30d"]
+        )
+    }
+
+    func testWidgetEmptyCacheDegradesGracefullyAcrossAllFourSizes() {
+        let store = UsageStore(userDefaults: testDefaults)
+        XCTAssertTrue(store.setSelected(["codex_5h", "codex_7d", "kimi_30d", "ag_gemini_7d", "claude_5h"]))
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+        let entry = WidgetEntryResolver.buildEntry(
+            date: now,
+            mode: .followApp,
+            store: store,
+            snapshot: nil,
+            isOfflineFallback: true
+        )
+
+        XCTAssertFalse(entry.hasCachedData)
+        XCTAssertTrue(entry.isOfflineFallback)
+        XCTAssertTrue(entry.isStale)
+        XCTAssertNil(entry.updatedAt)
+        XCTAssertEqual(entry.items.count, 5)
+        XCTAssertTrue(entry.items.allSatisfy { $0.status == .noData && $0.usedPct == nil })
+
+        // Every widget family produces non-empty placeholder plans without crashing.
+        for family in WidgetFamilyKind.allCases {
+            let plan = LayoutPolicy.plan(for: family, items: entry.items)
+            XCTAssertFalse(plan.visibleItems.isEmpty, "Expected fallback items for \(family)")
+        }
+
+        // Lock screen 1x1 pinning a custom slot works even with empty cache.
+        let lockEntry = WidgetEntryResolver.buildEntry(
+            date: now,
+            mode: .custom,
+            customSlotIDs: ["codex_7d"],
+            store: store,
+            snapshot: nil,
+            isOfflineFallback: true
+        )
+        let lockPlan = LayoutPolicy.plan(for: .accessoryCircular, items: lockEntry.items)
+        XCTAssertEqual(lockPlan.visibleItems.map(\.code), ["X7d"])
+    }
+
+    func testWidgetOfflineFallbackPreservesCachedSnapshotAndMarksStale() {
+        let store = UsageStore(userDefaults: testDefaults)
+        let baseDate = Date(timeIntervalSince1970: 1_800_000_000)
+        let snapshot = makeSampleSnapshot(generatedAt: baseDate, enabledIDs: ["codex_5h", "kimi_30d"])
+        store.saveCachedSnapshot(snapshot, fetchedAt: baseDate)
+        store.initializeSelectionIfNeeded(from: snapshot)
+
+        // Online fresh fetch -> not offline, not stale.
+        let freshEntry = WidgetEntryResolver.buildEntry(
+            date: baseDate.addingTimeInterval(60),
+            mode: .followApp,
+            store: store,
+            snapshot: snapshot,
+            isOfflineFallback: false
+        )
+        XCTAssertTrue(freshEntry.hasCachedData)
+        XCTAssertFalse(freshEntry.isOfflineFallback)
+        XCTAssertFalse(freshEntry.isStale)
+        XCTAssertEqual(freshEntry.updatedAt, baseDate)
+        XCTAssertEqual(freshEntry.items.map(\.code), ["X5h", "K30d"])
+        XCTAssertEqual(freshEntry.items.first?.usedPct, 39)
+
+        // Network failure -> falls back to cached snapshot and marks offline + stale.
+        let offlineEntry = WidgetEntryResolver.buildEntry(
+            date: baseDate.addingTimeInterval(120),
+            mode: .followApp,
+            store: store,
+            snapshot: nil,
+            isOfflineFallback: true
+        )
+        XCTAssertTrue(offlineEntry.hasCachedData)
+        XCTAssertTrue(offlineEntry.isOfflineFallback)
+        XCTAssertTrue(offlineEntry.isStale)
+        XCTAssertEqual(offlineEntry.updatedAt, baseDate)
+        XCTAssertEqual(offlineEntry.items.map(\.code), ["X5h", "K30d"])
+        XCTAssertEqual(offlineEntry.items.first?.usedPct, 39)
+    }
+
     // MARK: - Helpers
 
     private func makeSampleSnapshot(
