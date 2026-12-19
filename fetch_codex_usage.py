@@ -10,16 +10,45 @@ import os
 import selectors
 import shutil
 import subprocess
+import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+HERE = Path(__file__).resolve().parent
+RAW = HERE / "codex_last_fetch.json"
 CODEX_HOME = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))
 SESSIONS = CODEX_HOME / "sessions"
 MAX_FILES = 40
-CODEX_BIN = shutil.which("codex") or "/usr/local/bin/codex"
 SHANGHAI = ZoneInfo("Asia/Shanghai")
+
+
+def _augmented_path(base_path=None, extra_dir=None):
+    """Ensure common user/Homebrew bin dirs are on PATH for SwiftBar/launchd."""
+    raw = os.environ.get("PATH", "") if base_path is None else base_path
+    parts = [p for p in raw.split(os.pathsep) if p]
+    candidates = [
+        str(Path.home() / ".local" / "bin"),
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        str(Path.home() / ".npm-global" / "bin"),
+        "/usr/bin",
+        "/bin",
+    ]
+    if extra_dir:
+        candidates.insert(0, str(extra_dir))
+    for entry in candidates:
+        if entry and entry not in parts:
+            parts.append(entry)
+    return os.pathsep.join(parts)
+
+
+def _resolve_codex_bin(base_path=None):
+    return shutil.which("codex", path=_augmented_path(base_path)) or "/usr/local/bin/codex"
+
+
+CODEX_BIN = _resolve_codex_bin()
 
 
 def _read_response(proc, wanted_id, timeout=8):
@@ -58,8 +87,14 @@ def _normalize_bucket(bucket):
 
 
 def app_server_snapshot():
+    env = dict(os.environ)
+    env["PATH"] = _augmented_path(
+        env.get("PATH", ""),
+        extra_dir=str(Path(CODEX_BIN).parent) if CODEX_BIN else None,
+    )
     proc = subprocess.Popen([CODEX_BIN, "app-server", "--stdio"], stdin=subprocess.PIPE,
-                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1,
+                            env=env)
     try:
         init = {"method": "initialize", "id": 1, "params": {"clientInfo": {
             "name": "usage-widget", "title": "Usage Widget", "version": "0.2.0"}, "capabilities": {}}}
@@ -141,12 +176,29 @@ def latest_snapshot():
     return latest
 
 
+def _write_snapshot(payload, path=None):
+    target = Path(path) if path is not None else RAW
+    fd, tmp_name = tempfile.mkstemp(dir=str(target.parent), prefix=".codex_last_fetch.", suffix=".tmp")
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, ensure_ascii=False, indent=2)
+            fh.write("\n")
+        os.replace(tmp_path, target)
+    except OSError:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 if __name__ == "__main__":
     try:
         try:
             result = app_server_snapshot()
         except Exception:
             result = latest_snapshot()
+        _write_snapshot(result)
         print(json.dumps(result, ensure_ascii=False, indent=2))
     except Exception as exc:
         print(json.dumps({"error": str(exc)}, ensure_ascii=False))
