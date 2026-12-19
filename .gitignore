@@ -34,6 +34,7 @@ window_log.md
 
 # Generated images
 *.png
+!ios/UsageWidgetApp/Assets.xcassets/AppIcon.appiconset/*.png
 
 # Logs
 *.log
